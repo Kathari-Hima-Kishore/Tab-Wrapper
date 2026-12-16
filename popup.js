@@ -13,7 +13,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         errorState: document.getElementById('errorState'),
         tabCount: document.getElementById('tabCount'),
         organizeButton: document.getElementById('organizeButton'),
-        organizeAgainButton: document.getElementById('organizeAgainButton'),
         retryButton: document.getElementById('retryButton'),
         resultBox: document.getElementById('resultBox'),
         resultText: document.getElementById('resultText'),
@@ -105,7 +104,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Event listeners
     elements.organizeButton.addEventListener('click', organizeTabs);
-    elements.organizeAgainButton.addEventListener('click', organizeTabs);
     elements.retryButton.addEventListener('click', organizeTabs);
 
     /**

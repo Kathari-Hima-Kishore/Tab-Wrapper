@@ -328,6 +328,42 @@
             box-shadow: var(--press-x) var(--press-y) 0 var(--ink);
         }
 
+        /* Post-success Buy Me a Coffee — official yellow image (self-hosted for MV3 CSP) */
+        .support-chip {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            margin: 0 auto 12px;
+            background: transparent;
+            border: none;
+            box-shadow: none;
+            text-decoration: none;
+        }
+
+        .support-chip:hover {
+            transform: translate(2px, 2px);
+        }
+
+        .support-chip:active {
+            transform: translate(1px, 1px);
+        }
+
+        .support-chip:focus-visible {
+            outline: var(--brutal) solid var(--chalk);
+            outline-offset: 3px;
+        }
+
+        .support-chip img {
+            display: block;
+            height: 60px !important;
+            width: 217px !important;
+            max-width: 100%;
+            border: none;
+            outline: none;
+        }
+
         .loading {
             display: block;
             text-align: center;
@@ -1288,9 +1324,9 @@
             <div class="result-detail" id="resultDetail"></div>
         </div>
 
-        <button class="main-button" id="organizeAgainButton">
-            <span>Run again</span>
-        </button>
+        <a class="support-chip" href="https://www.buymeacoffee.com/Kathari_Hima_Kishore" target="_blank" rel="noopener">
+            <img src="icons/bmc-yellow.png" alt="Buy Me a Coffee" style="height: 60px !important;width: 217px !important;" >
+        </a>
     </div>
 
     <div class="error-state" id="errorState" style="display: none;">
