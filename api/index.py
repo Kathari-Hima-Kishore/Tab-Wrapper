@@ -164,10 +164,8 @@ Tabs:
 # locally before opening - that logic lives in background.js, not here.
 # ---------------------------------------------------------------------------
 
-try:
-    from _bmc_logo import BMC_LOGO_B64
-except Exception:  # pragma: no cover - logo is decorative, page must still serve
-    BMC_LOGO_B64 = ""
+# BMC cup logo is embedded directly in TIP_HTML below (data URI), so the
+# page has no sibling-file dependency on serverless bundles.
 
 CAMPAIGN_KEY = "tw:tip-campaign"
 _memory_campaign = {}  # Local-dev fallback only; production must set KV env vars.
@@ -326,7 +324,7 @@ TIP_HTML = """<!doctype html>
     <main class="wrap">
         <div class="cup-wrap enter" aria-hidden="true">
             <span class="steam s1"></span><span class="steam s2"></span><span class="steam s3"></span>
-            <div class="cup"><img src="data:image/png;base64,__BMC_LOGO__" alt="" /></div>
+            <div class="cup"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHMAAABzCAIAAAAkIaqxAAAABnRSTlMA/wD/AP83WBt9AAAJiElEQVR4nO1dMWwbVRh+uNdL3PR6QSggXHDCZAacMjgTtqi7UaICCxIYiaFLkgVYKjpk6tCKhbIkU8QSlxWiNN2aVvFWDyHXoR4QzaEeVFXVXK3Ujuse6O7Z5/O9O9d23v/enfGnKnFyjc/+/O7//v/737v3yr9/oCEgEAF51iGGzMJhOGahMGQWCkNmoTBkFgpDZqEwZBYKQ2ahMGQWCkNmoTBkFgpDZqEgoCBBL0eU0ghCaM98IHbzJ/FYfTJWRwjJ0otkooYCA27MqpqwUxpRSqJyT9TLR3ZKol6mcwFlUlWT5XdryURtOnEQt3hnj1cY+7Prm2PXbx7bKkZVjdGHGo/VM6lKeqY6m92XJWPQmNXLkaW8vLQq0xqYfUCWjNns/pULj9nwy4JZpSSePR/jyKkTsmQsX3o0m90PPbOqJnzw+VsBodXGxsrf6VQF9BTgwe7y8qtd0ppM1MYlIx57Hj+Jtd6YfpnW72qCHa8Ld6IIoS6VcG5x4u4NFYWaWVU76ndIloyFr/RMqppMHPQX+9LOH+ae2A8LxeiOlXXg9MPrVQlKSQTN0njms3o5ggfariZMxup98+tEoRjdK0dUTcikKgs53RbPy8uvuv7nVjEabmbTM5Wt4qjf0a3iqOuoMwjYkcET+tNGWeEKCzYWcjrOBC7OPVEfCPk1yXlUuddVJRJcBdPLkbPnY10WVNRx94aKKwWlJH7w+VvOQ5lU9fqKBndqcMmWJWNjRWOQ5XSO8uSF3+FKogIWyZAsGdeuPtxY+Tt3rsyyCsLxxH6cSVVdR0HrQHYKlk5V0qnKMnq0vjlWuDOqlEagR81CTneaBsnEgeuMqnYUzlXgkBvMZvft4KCUxF3tqFIS1QcCvnL7phsPSSx6yURtMvbcFQHSM9WlvOz8zVZxFK5e4OwiJhOmI+UZhVVT7n1zYYyenMPpxIH7FA+EwfG6+OLt9JSzQpMl4+4NFSj0A35oSklc3xzDjzOpqnmdcrJKbUwnas5oo5cj84sTVy48hnhhIGO2UIzOLU54Kq9tS+NeAINGAI4qu5qg3BPza5KnqxCP1XOflC866uMgMptfk+YXJ3r9K2zHYAWXTxiuTkxnuAowXDH3IYbJRG1jRaMVHCgzG0zPsHvgghjRQISXZxhMLOVlWuUDZRZcrkcYsbTalvMGIjcoFBsBzoYsGVcuPJ6M1XesWmCrGOVlzTjRcIRPGLJkXL855grHW8S74M/sDsHacrPj5Cx1CsUo1hzcD/c0AKnANiTTMxX8mMz8FnL6ex/FnS+A1mdP8y25HE/Z6pV6Gwgdh7xrENlaT8Jl4NoJRk+588JX+vc/vOZ6JYevemky67qOpntMVO03435XVNNMEuTr3CmJh2eWpoK5LuokUaeHBVTaDRE4+QovXuoEMWVWll64frO+ORaK3HZp9QTE01KLs2T5r1r12Gx2P36y7qnLHIHNhJ2SuLTqURo4OxGBULDZ7L5tbmGomuAym7EVgDXdtgXg7Gel1ErscK+3m/mj6Rl3X4ezb1AoRs+ef7PvP5cd/XCnL0Me9WTH2SQ/zJxRWTL+KtxHQXNk5hcnwl7gXrv6kEqnmbLCLF96hGemhBQUpylCOd/5346HJTewy8WL808oaixsH0y31h1gO0YpjcBZBH0Dz1UOTbemy/aJrdd+E7MOAzvxwGKoP414tmr+KtwPX4fRD3Ez66p7mjKe5VyHPMm2YGx0SODSM9Uvv32DaMpBzdlhxKyqCTjs5s6VX3rpkexQUZUM8CRvDswqjnUKS6vyxorGZeGWne2y8YxYaPfc4ut2gNPLEXKSMC+4ipHwMau364arAmYGsuUBOjGSRTSYjNVhky1hCkVPI/EUGnm/7feV26i2jfZ/xT+RiUGv3nxvLwrxgKoJFFLIyDga+xTJ3yCxnVAbo6fNr9VbSMtiY+GwZ+zp1TE4R3qmQtlaFqbQaz+i+J9o4mdfWnkrGJ8xu9d31Tv2KTr+tfmVBkIfZ+PEha+UxN5S1OhpdOwTk1BhqufTV27j7+QiHgQJRgqG/DD1BFVuodrvptQYe22HIuPmlR790PwaGaf+qkDlixGzMtEiazVHsQpRurq9YX1g7J0gFgqWJEaHXj7SeFTbBj+9dQpSM0ldpYsIZwUz2iPAAIERs8n2Ydvyrl7AM3uw7TlLGbqRzIjZcT8hrv0Ofm6fy6Kb2eQhYDZOdPAZz6kBXaDEldmTPgOkTqH/3AnVW/i7h4IB27XcOoC7OA2CZvbwVV+/YHS+DNvVxC08b3xyrn4Pg3lQ3Masjp2nSuNqhUJ9l4t88VQwhXCe4EA2KMmyMLzM1n2PgYZaqwBrlXxNJN+tDU40kNtT2lbvBJRZK5llL19MmZ1uL8NYTkwiowGD5jHPeVc6Jrfpn4LARyF9a8IwMpskWiPMRIxc0TE4CoY6NPfh7K5mBPdQsEGKBnEiPWj4T3AWbZPZAVewSX7LP1wKxmbuE08FU7H/ZPmnIPB5ZgbyxZTZNOEtNfwnuDhr6J52JZVFSYEes3vQPRufp+1wF8uwMhtvD7Wt8AckYtbTNuxK5mDK7CQPESPtStLSDD2zMjnxAA9bIBFrmrNcwJTZJOEwNXJ4S2qA8lnyxhODr2CIUw7PZmE12zGbqHlHg2YfkCaaz0lO9WYDpsyOs72tr6ddyUa+2Gddz12/aQRBCKmxZt9wXJ7KM59tAaKtYM2+YTzPO0AKtss8jQddqcST2Ux7mGul8dRFzLoOGK9UcoL/KnkdKBRazDJeqcST2bjfxAOYeonxSiWuzJ6s9zSZ5ZC9xf+RgslEmGuEQlaTvwc2zk6Tt/XCnYXmGk46aD6bq3pmuQMJfwXbwp5//T7N9ODpT54dMGbyxYHZpMesA7GRe/3zGZ2YoF/FQZZclM7G5eIWZ2Xikmzc8cDYQ+o7hxq5xh56/J35z8K1345D3DyuS3DoZGRSFddoyq9J6Zlq7lzZpEbLmosW8do78RQ60sXqxYNt0+Gt3zfDa3PU59ck11n87jQ8OMx+fOYZeZ3OWztbNPaKqG17dsa63DnRb3vAwdxJ2AXXrbVtxGN1cyemM8/6WJ5h72rpeQc20C1qAsSsQuzd54kuvdRu9vpgsMFtUPZayve1CUt/WL70yAzibMFzF6tCMfrFt2+AmtOyZPxy9SHj0RqI/cF0sJ3c8TbFCzmd8c6Pgdt5bX1z7PrNY35bKveE2ez+x2eeMc4Egsus5z6B3d+G0m+LD44IIrODAf6ODBpQ/Achd6ia8ZGLGAAAAABJRU5ErkJggg==" alt="" /></div>
         </div>
         <h1 class="enter d1">Support keeps it free.</h1>
         <p class="one enter d1"><span id="lens" class="run">A tip keeps it free.</span></p>
@@ -361,9 +359,7 @@ TIP_HTML = """<!doctype html>
 def tip_page():
     campaign = _current_campaign()
     message = campaign["message"] if campaign["active"] else ""
-    page = TIP_HTML.replace("__BMC_LOGO__", BMC_LOGO_B64).replace(
-        "__CAMPAIGN_MESSAGE__", html_lib.escape(message)
-    )
+    page = TIP_HTML.replace("__CAMPAIGN_MESSAGE__", html_lib.escape(message))
     resp = make_response(page, 200)
     resp.headers["Content-Type"] = "text/html; charset=utf-8"
     resp.headers["Cache-Control"] = "no-store"
@@ -404,67 +400,42 @@ LOGIN_HTML = """<!doctype html>
 ADMIN_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Campaign console — Tab Wrapper</title>
+<title>Tab Wrapper — Owner</title>
 <style>
   * { box-sizing: border-box; }
   body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px;
     background:linear-gradient(180deg,#fff1de,#ffe9d2); color:#3b2314;
     font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
-  .card { width:min(520px,100%); background:#fff; border:4px solid #3b2314; border-radius:18px;
-    box-shadow:8px 8px 0 #3b2314; padding:28px 24px; }
-  h1 { margin:0 0 6px; font-size:24px; }
-  .sub { margin:0 0 18px; color:#7a5a3d; font-size:14px; }
-  .pill { display:inline-block; padding:4px 12px; border:3px solid #3b2314; border-radius:999px; font-weight:700; font-size:12px; }
-  .pill.on { background:#9bf6a8; } .pill.off { background:#ff8080; }
-  label { display:block; font-size:12px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; margin:18px 0 6px; }
-  textarea { width:100%; padding:11px 12px; border:3px solid #3b2314; border-radius:10px; font:inherit; resize:vertical; }
-  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
-  button, a.btn { padding:11px 18px; border:3px solid #3b2314; border-radius:10px; font:inherit; font-weight:700;
-    cursor:pointer; box-shadow:4px 4px 0 #3b2314; text-decoration:none; color:#3b2314; background:#fff; }
-  button:active { transform:translate(4px,4px); box-shadow:none; }
+  .card { width:min(420px,100%); background:#fff; border:4px solid #3b2314; border-radius:18px;
+    box-shadow:8px 8px 0 #3b2314; padding:30px 26px; text-align:center; }
+  h1 { margin:0 0 22px; font-size:24px; }
+  .btn { display:block; width:100%; padding:14px 18px; margin-bottom:12px; border:3px solid #3b2314; border-radius:12px;
+    font:inherit; font-size:16px; font-weight:700; cursor:pointer; box-shadow:4px 4px 0 #3b2314;
+    text-decoration:none; color:#3b2314; background:#fff; }
+  .btn:active { transform:translate(4px,4px); box-shadow:none; }
   #activate { background:#ffdd00; color:#000; }
-  .meta { font-size:12px; color:#7a5a3d; margin-top:14px; min-height:16px; }
+  #result { min-height:18px; margin:6px 0 0; font-size:13px; color:#7a5a3d; }
 </style></head><body>
 <main class="card">
-  <h1>Campaign console</h1>
-  <p class="sub">Trigger the tip page for live extensions.</p>
-  <span class="pill off" id="pill">OFF</span> <span class="meta" id="meta"></span>
-  <label for="msg">Message on the tip page</label>
-  <textarea id="msg" rows="3" maxlength="220"></textarea>
-  <div class="row">
-    <button id="activate" type="button">Activate</button>
-    <button id="deactivate" type="button">Deactivate</button>
-    <a class="btn" href="/tip" target="_blank" rel="noopener">Preview tip page</a>
-    <button id="logout" type="button">Sign out</button>
-  </div>
-  <p class="meta" id="result"></p>
-  <div class="row" style="margin-top:20px;">
-    <a class="btn" href="/admin/analytics" style="background:#ffdd00; color:#000;">Open Analytics →</a>
-  </div>
+  <h1>Tab Wrapper</h1>
+  <button class="btn" id="activate" type="button">Activate</button>
+  <a class="btn" href="/admin/analytics">Open Analytics</a>
+  <p id="result"></p>
 </main>
 <script>
-  var pill = document.getElementById('pill'), meta = document.getElementById('meta'),
-      msg = document.getElementById('msg'), result = document.getElementById('result');
-  function render(c) {
-    pill.textContent = c.active ? '● LIVE' : '● OFF';
-    pill.className = 'pill ' + (c.active ? 'on' : 'off');
-    meta.textContent = c.campaignId ? ('Campaign ' + c.campaignId + (c.createdAt ? ' · ' + new Date(c.createdAt*1000).toLocaleString() : '')) : 'No campaign yet';
-    if (c.message && !msg.value) msg.value = c.message;
-  }
-  function load() { fetch('/api/admin/campaign').then(function(r){ return r.json(); }).then(render); }
-  function send(action) {
-    fetch('/api/admin/campaign', { method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ action: action, message: msg.value }) })
-      .then(function(r){ return r.json().then(function(j){ return {ok:r.ok, j:j}; }); })
-      .then(function(x){ if (!x.ok) { result.textContent = x.j.error || 'Request failed'; return; }
-        result.textContent = action === 'activate' ? 'Campaign activated.' : 'Campaign deactivated.'; render(x.j); });
-  }
-  document.getElementById('activate').onclick = function(){ send('activate'); };
-  document.getElementById('deactivate').onclick = function(){ send('deactivate'); };
-  document.getElementById('logout').onclick = function(){
-    fetch('/admin/logout', {method:'POST'}).then(function(){ location.href = '/admin'; });
+  document.getElementById('activate').onclick = function () {
+    var result = document.getElementById('result');
+    fetch('/api/admin/campaign', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'activate', message: '' }) })
+      .then(function (r) {
+        if (r.status === 401) { location.href = '/admin'; return null; }
+        return r.json();
+      })
+      .then(function (j) {
+        if (j) result.textContent = j.active ? 'Activated — extensions opening the tip page on their next check.' : (j.error || 'Failed');
+      })
+      .catch(function () { result.textContent = 'Request failed — check connection.'; });
   };
-  load();
 </script>
 </body></html>"""
 
