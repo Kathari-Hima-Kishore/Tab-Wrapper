@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, session, redirect, make_response
 from flask_cors import CORS
 import requests
 import os
@@ -6,13 +6,23 @@ import json
 import re
 import time
 import traceback
+import secrets
+import html as html_lib
+from urllib.parse import quote
 
 app = Flask(__name__)
 CORS(app)
+app.secret_key = os.environ.get("SECRET_KEY", "")
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    # Secure by default in production; set COOKIE_SECURE=0 only for local http tests.
+    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "1") == "1",
+)
 
 # Reuse the TCP/TLS connection across calls. A fresh handshake on every
 # request is slow enough to time out on a cold serverless start.
-session = requests.Session()
+http_session = requests.Session()
 
 # Transient Gemini conditions that are worth retrying
 RETRYABLE_CODES = {429, 500, 502, 503, 504}
@@ -95,7 +105,7 @@ Tabs:
         gemini_res = None
         for attempt in range(3):
             try:
-                gemini_res = session.post(gemini_url, json=payload, headers=headers, timeout=25)
+                gemini_res = http_session.post(gemini_url, json=payload, headers=headers, timeout=25)
             except requests.exceptions.RequestException as req_err:
                 print(f"Backend: request attempt {attempt + 1} failed: {req_err}")
                 if attempt == 2:
@@ -142,6 +152,913 @@ Tabs:
         # Log the full trace for Vercel; return something readable to the client.
         print(f"Backend: unhandled error: {traceback.format_exc()}")
         return jsonify({"success": False, "error": "Something went wrong organizing your tabs. Please try again."}), 500
+
+# ---------------------------------------------------------------------------
+# Tip campaigns (owner-triggered support page)
+#
+# Flow: owner opens /admin, logs in with ADMIN_PASSWORD + Google
+# Authenticator (TOTP), presses Activate. The campaign is written to
+# Vercel KV (Upstash). Extensions poll GET /api/tip-campaign every
+# 5 minutes; a new campaignId opens /tip once per install. Extensions
+# that were offline at trigger time wait out a 5-minute cooldown
+# locally before opening - that logic lives in background.js, not here.
+# ---------------------------------------------------------------------------
+
+try:
+    from _bmc_logo import BMC_LOGO_B64
+except Exception:  # pragma: no cover - logo is decorative, page must still serve
+    BMC_LOGO_B64 = ""
+
+CAMPAIGN_KEY = "tw:tip-campaign"
+_memory_campaign = {}  # Local-dev fallback only; production must set KV env vars.
+BMC_PAGE_URL = "https://buymeacoffee.com/kathari_hima_kishore"
+PORTFOLIO_URL = "https://www.kathari-hima-kishore.tech/"
+
+
+def _kv_configured():
+    return bool(os.environ.get("KV_REST_API_URL") and os.environ.get("KV_REST_API_TOKEN"))
+
+
+def _kv_get():
+    if not _kv_configured():
+        return dict(_memory_campaign)
+    base = os.environ["KV_REST_API_URL"].rstrip("/")
+    res = http_session.get(
+        f"{base}/get/{CAMPAIGN_KEY}",
+        headers={"Authorization": f"Bearer {os.environ['KV_REST_API_TOKEN']}"},
+        timeout=10,
+    )
+    res.raise_for_status()
+    raw = (res.json() or {}).get("result")
+    return json.loads(raw) if raw else {}
+
+
+def _kv_set(value):
+    global _memory_campaign
+    payload = json.dumps(value)
+    if not _kv_configured():
+        _memory_campaign = dict(value)
+        return
+    base = os.environ["KV_REST_API_URL"].rstrip("/")
+    res = http_session.get(
+        f"{base}/set/{CAMPAIGN_KEY}/{quote(payload, safe='')}",
+        headers={"Authorization": f"Bearer {os.environ['KV_REST_API_TOKEN']}"},
+        timeout=10,
+    )
+    res.raise_for_status()
+
+
+def _current_campaign():
+    try:
+        data = _kv_get()
+    except Exception:
+        print(f"Backend: campaign store read failed: {traceback.format_exc()}")
+        data = {}
+    return {
+        "active": bool(data.get("active")),
+        "campaignId": data.get("campaignId"),
+        "message": data.get("message", "") or "",
+        "createdAt": data.get("createdAt"),
+        "updatedAt": data.get("updatedAt"),
+    }
+
+
+def _is_admin():
+    return bool(session.get("admin"))
+
+
+def _check_totp(code):
+    secret = os.environ.get("TOTP_SECRET", "").strip()
+    if not secret or not code:
+        return False
+    try:
+        import pyotp
+        return pyotp.TOTP(secret).verify(code.strip(), valid_window=1)
+    except Exception:
+        return False
+
+
+@app.route('/api/tip-campaign', methods=['GET'])
+def tip_campaign_status():
+    # Extension heartbeat: a poll with an install id counts as daily-active
+    # (deduped per install per day server-side; location from geo headers).
+    _iid = request.headers.get("X-Install-Id", "")
+    if _valid_install_id(_iid):
+        try:
+            _record_active(_iid, _geo()[0], _ext_version())
+        except Exception:
+            pass
+    campaign = _current_campaign()
+    campaign["tipUrl"] = "/tip"
+    resp = jsonify(campaign)
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, 200
+
+
+TIP_HTML = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="description" content="Buy Kathari Hima Kishore a coffee for Tab Wrapper." />
+<title>Support keeps it free — Tab Wrapper</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet" />
+<style>
+    :root { --coffee:#3b2314; --cream:#ffe9d2; --sun:#ffdd00; --caramel:#b4713b; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+        background:
+            radial-gradient(560px 340px at 12% 4%, rgba(244,164,97,.45), transparent 70%),
+            radial-gradient(620px 420px at 92% 100%, rgba(255,183,77,.50), transparent 70%),
+            radial-gradient(900px 600px at 50% 55%, rgba(255,221,0,.16), transparent 70%),
+            linear-gradient(180deg, #fff1de 0%, var(--cream) 55%, #ffdfba 100%);
+        color: var(--coffee);
+        font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        display: grid; place-items: center; min-height: 100vh; padding: 36px 20px 110px;
+    }
+    @keyframes enter { from { opacity:0; transform: translateY(14px); } to { opacity:1; transform:none; } }
+    .enter { animation: enter .7s cubic-bezier(.22,1,.36,1) both; }
+    .d1 { animation-delay:.08s; } .d2 { animation-delay:.16s; }
+    .wrap { width: min(520px,100%); text-align: center; }
+    .cup-wrap { position: relative; width: 132px; height: 132px; margin: 0 auto 28px; }
+    .steam { position: absolute; top: -22px; width: 14px; height: 44px; border-radius: 50%; background: transparent; border-right: 3px solid rgba(180,113,59,.55); animation: steam 2.8s ease-in-out infinite; }
+    .steam.s1 { left: 42px; } .steam.s2 { left: 62px; animation-delay: .9s; } .steam.s3 { left: 82px; animation-delay: 1.7s; }
+    @keyframes steam { 0%,100% { transform: translateY(0) rotate(-4deg); opacity:.35; } 50% { transform: translateY(-8px) rotate(5deg); opacity:.9; } }
+    .cup { position: absolute; inset: 14px 0 0; display: grid; place-items: center; background: var(--sun); border: 4px solid var(--coffee); border-radius: 50%; box-shadow: 6px 6px 0 var(--coffee); transition: transform .18s ease; }
+    .cup img { width: 74px; height: 74px; display: block; }
+    .cup-wrap:hover .cup { transform: translateY(-3px) rotate(-2deg); }
+    h1 { font-family: 'Space Grotesk','DM Sans',sans-serif; font-size: clamp(38px,6vw,54px); line-height: 1.02; margin: 0 0 10px; }
+    .one { margin: 0 0 30px; font-size: 18px; color: #7a5a3d; font-weight: 600; min-height: 1.5em; }
+    #lens { display: inline-block; will-change: filter, transform, opacity; }
+    #lens.run { animation: lensin .95s cubic-bezier(.23,1,.32,1) both; }
+    @keyframes lensin {
+        0% { filter: blur(18px); transform: scale(1.12); opacity: 0; letter-spacing: .08em; }
+        55% { filter: blur(4px); opacity: 1; }
+        100% { filter: blur(0); transform: scale(1); opacity: 1; letter-spacing: 0; }
+    }
+    .campaign { margin: 0 auto 22px; max-width: 38ch; color: var(--caramel); font-weight: 700; }
+    .campaign:empty { display:none; }
+    .bmc img { display:block; margin:0 auto; height:60px !important; width:217px !important; max-width:100%; transition: transform .15s ease; filter: drop-shadow(4px 4px 0 rgba(59,35,20,.9)); }
+    .bmc:hover img { transform: translateY(-2px); }
+    .bmc:active img { transform: translateY(1px); }
+    .bmc:focus-visible { outline: 3px solid var(--caramel); outline-offset: 4px; border-radius: 10px; }
+    .creator-bar { position: fixed; left: 0; right: 0; bottom: 22px; display: flex; justify-content: center; pointer-events: none; }
+    .creator {
+        pointer-events: auto;
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 10px 18px; background: rgba(255,255,255,.75);
+        border: 3px solid var(--coffee); border-radius: 999px; box-shadow: 4px 4px 0 var(--coffee);
+        font-size: 13px; font-weight: 700; color: var(--coffee); text-decoration: none;
+        backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: transform .15s ease;
+    }
+    .creator:hover { transform: translateY(-2px); }
+    .creator span { color: #7a5a3d; font-weight: 400; }
+    .creator:focus-visible { outline: 3px solid var(--caramel); outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) {
+        .enter, .steam { animation: none; }
+        .cup, .bmc img, .creator { transition: none; }
+    }
+</style>
+</head>
+<body>
+    <main class="wrap">
+        <div class="cup-wrap enter" aria-hidden="true">
+            <span class="steam s1"></span><span class="steam s2"></span><span class="steam s3"></span>
+            <div class="cup"><img src="data:image/png;base64,__BMC_LOGO__" alt="" /></div>
+        </div>
+        <h1 class="enter d1">Support keeps it free.</h1>
+        <p class="one enter d1"><span id="lens" class="run">A tip keeps it free.</span></p>
+        <p class="campaign enter d2" id="campaignMessage">__CAMPAIGN_MESSAGE__</p>
+        <div class="bmc enter d2">
+            <script type="text/javascript" src="https://cdnjs.buymeacoffee.com/1.0.0/button.prod.min.js" data-name="bmc-button" data-slug="Kathari_Hima_Kishore" data-color="#FFDD00" data-emoji="☕" data-font="Cookie" data-text="Buy me a coffee" data-outline-color="#000000" data-font-color="#000000" data-coffee-color="#ffffff"></script>
+            <noscript><a href="https://www.buymeacoffee.com/Kathari_Hima_Kishore" target="_blank" rel="noopener"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" /></a></noscript>
+        </div>
+    </main>
+    <div class="creator-bar"><a class="creator enter d2" href="https://www.kathari-hima-kishore.tech/" target="_blank" rel="noopener"><span>by</span> Kathari Hima Kishore</a></div>
+    <script defer src="/_vercel/insights/script.js"></script>
+<script>
+    (function () {
+        var lines = ["A tip keeps it free.", "Your support fuels more builds.", "Small tips, more projects.", "Tips keep the updates coming.", "Support helps me build more."];
+        var el = document.getElementById('lens');
+        if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        var i = 0;
+        setInterval(function () {
+            i = (i + 1) % lines.length;
+            el.textContent = lines[i];
+            el.classList.remove('run');
+            void el.offsetWidth;
+            el.classList.add('run');
+        }, 3400);
+    })();
+</script>
+</body>
+</html>"""
+
+
+@app.route('/tip', methods=['GET'])
+def tip_page():
+    campaign = _current_campaign()
+    message = campaign["message"] if campaign["active"] else ""
+    page = TIP_HTML.replace("__BMC_LOGO__", BMC_LOGO_B64).replace(
+        "__CAMPAIGN_MESSAGE__", html_lib.escape(message)
+    )
+    resp = make_response(page, 200)
+    resp.headers["Content-Type"] = "text/html; charset=utf-8"
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+LOGIN_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Owner sign in — Tab Wrapper</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px;
+    background:linear-gradient(180deg,#fff1de,#ffe9d2); color:#3b2314;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
+  form { width:min(360px,100%); background:#fff; border:4px solid #3b2314; border-radius:18px;
+    box-shadow:8px 8px 0 #3b2314; padding:28px 24px; }
+  h1 { margin:0 0 18px; font-size:22px; }
+  label { display:block; font-size:12px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; margin:14px 0 6px; }
+  input { width:100%; padding:11px 12px; border:3px solid #3b2314; border-radius:10px; font:inherit; font-size:16px; }
+  button { width:100%; margin-top:20px; padding:12px; background:#ffdd00; color:#000; border:3px solid #3b2314;
+    border-radius:10px; font:inherit; font-weight:700; cursor:pointer; box-shadow:4px 4px 0 #3b2314; }
+  button:active { transform:translate(4px,4px); box-shadow:none; }
+  .err { color:#b3261e; font-weight:700; font-size:13px; margin:0 0 6px; }
+</style></head><body>
+<form method="post" action="/admin/login">
+  <h1>Owner sign in</h1>
+  __ERROR__
+  <label for="pw">Password</label>
+  <input id="pw" name="password" type="password" autocomplete="current-password" required />
+  <label for="otp">Authenticator code</label>
+  <input id="otp" name="otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required />
+  <button type="submit">Unlock</button>
+</form>
+</body></html>"""
+
+ADMIN_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Campaign console — Tab Wrapper</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px;
+    background:linear-gradient(180deg,#fff1de,#ffe9d2); color:#3b2314;
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
+  .card { width:min(520px,100%); background:#fff; border:4px solid #3b2314; border-radius:18px;
+    box-shadow:8px 8px 0 #3b2314; padding:28px 24px; }
+  h1 { margin:0 0 6px; font-size:24px; }
+  .sub { margin:0 0 18px; color:#7a5a3d; font-size:14px; }
+  .pill { display:inline-block; padding:4px 12px; border:3px solid #3b2314; border-radius:999px; font-weight:700; font-size:12px; }
+  .pill.on { background:#9bf6a8; } .pill.off { background:#ff8080; }
+  label { display:block; font-size:12px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; margin:18px 0 6px; }
+  textarea { width:100%; padding:11px 12px; border:3px solid #3b2314; border-radius:10px; font:inherit; resize:vertical; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
+  button, a.btn { padding:11px 18px; border:3px solid #3b2314; border-radius:10px; font:inherit; font-weight:700;
+    cursor:pointer; box-shadow:4px 4px 0 #3b2314; text-decoration:none; color:#3b2314; background:#fff; }
+  button:active { transform:translate(4px,4px); box-shadow:none; }
+  #activate { background:#ffdd00; color:#000; }
+  .meta { font-size:12px; color:#7a5a3d; margin-top:14px; min-height:16px; }
+</style></head><body>
+<main class="card">
+  <h1>Campaign console</h1>
+  <p class="sub">Trigger the tip page for live extensions.</p>
+  <span class="pill off" id="pill">OFF</span> <span class="meta" id="meta"></span>
+  <label for="msg">Message on the tip page</label>
+  <textarea id="msg" rows="3" maxlength="220"></textarea>
+  <div class="row">
+    <button id="activate" type="button">Activate</button>
+    <button id="deactivate" type="button">Deactivate</button>
+    <a class="btn" href="/tip" target="_blank" rel="noopener">Preview tip page</a>
+    <button id="logout" type="button">Sign out</button>
+  </div>
+  <p class="meta" id="result"></p>
+  <div class="row" style="margin-top:20px;">
+    <a class="btn" href="/admin/analytics" style="background:#ffdd00; color:#000;">Open Analytics →</a>
+  </div>
+</main>
+<script>
+  var pill = document.getElementById('pill'), meta = document.getElementById('meta'),
+      msg = document.getElementById('msg'), result = document.getElementById('result');
+  function render(c) {
+    pill.textContent = c.active ? '● LIVE' : '● OFF';
+    pill.className = 'pill ' + (c.active ? 'on' : 'off');
+    meta.textContent = c.campaignId ? ('Campaign ' + c.campaignId + (c.createdAt ? ' · ' + new Date(c.createdAt*1000).toLocaleString() : '')) : 'No campaign yet';
+    if (c.message && !msg.value) msg.value = c.message;
+  }
+  function load() { fetch('/api/admin/campaign').then(function(r){ return r.json(); }).then(render); }
+  function send(action) {
+    fetch('/api/admin/campaign', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ action: action, message: msg.value }) })
+      .then(function(r){ return r.json().then(function(j){ return {ok:r.ok, j:j}; }); })
+      .then(function(x){ if (!x.ok) { result.textContent = x.j.error || 'Request failed'; return; }
+        result.textContent = action === 'activate' ? 'Campaign activated.' : 'Campaign deactivated.'; render(x.j); });
+  }
+  document.getElementById('activate').onclick = function(){ send('activate'); };
+  document.getElementById('deactivate').onclick = function(){ send('deactivate'); };
+  document.getElementById('logout').onclick = function(){
+    fetch('/admin/logout', {method:'POST'}).then(function(){ location.href = '/admin'; });
+  };
+  load();
+</script>
+</body></html>"""
+
+
+def _login_page(error=""):
+    err = f'<p class="err">{html_lib.escape(error)}</p>' if error else ""
+    resp = make_response(LOGIN_HTML.replace("__ERROR__", err), 200)
+    resp.headers["Content-Type"] = "text/html; charset=utf-8"
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+@app.route('/admin', methods=['GET'])
+def admin_page():
+    if not _is_admin():
+        return _login_page()
+    resp = make_response(ADMIN_HTML, 200)
+    resp.headers["Content-Type"] = "text/html; charset=utf-8"
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+@app.route('/admin/login', methods=['POST'])
+def admin_login():
+    if not app.secret_key or not os.environ.get("ADMIN_PASSWORD") or not os.environ.get("TOTP_SECRET"):
+        return _login_page("Admin login is not configured on the server."), 503
+    password = request.form.get("password", "")
+    otp = request.form.get("otp", "")
+    ok_pw = secrets.compare_digest(password, os.environ.get("ADMIN_PASSWORD", ""))
+    if ok_pw and _check_totp(otp):
+        session.clear()
+        session["admin"] = True
+        return redirect("/admin")
+    return _login_page("Incorrect password or code."), 401
+
+
+@app.route('/admin/logout', methods=['POST'])
+def admin_logout():
+    session.clear()
+    return jsonify({"success": True}), 200
+
+
+@app.route('/api/admin/campaign', methods=['GET', 'POST'])
+def admin_campaign():
+    if not _is_admin():
+        return jsonify({"error": "Not signed in"}), 401
+    if request.method == 'GET':
+        return jsonify(_current_campaign()), 200
+
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action", "")).lower()
+    now = int(time.time())
+    current = _current_campaign()
+    if action == "activate":
+        message = str(data.get("message", "") or "")[:220]
+        campaign = {
+            "active": True,
+            "campaignId": f"{now}-{secrets.token_hex(3)}",
+            "message": message,
+            "createdAt": now,
+            "updatedAt": now,
+        }
+    elif action == "deactivate":
+        campaign = dict(current)
+        campaign["active"] = False
+        campaign["updatedAt"] = now
+    else:
+        return jsonify({"error": "action must be activate or deactivate"}), 400
+
+    try:
+        _kv_set(campaign)
+    except Exception:
+        print(f"Backend: campaign store write failed: {traceback.format_exc()}")
+        return jsonify({"error": "Could not save campaign. Check KV configuration."}), 503
+    return jsonify(campaign), 200
+
+
+# ---------------------------------------------------------------------------
+# First-party analytics
+#
+# Vercel Web Analytics (script on /tip) covers web pageviews only. Extension
+# installs/users cannot be measured that way from a chrome-extension://
+# origin, so the extension reports events here and we aggregate them in KV:
+# unique installs (deduped by a random install id stored only on the
+# user's device), daily actives (deduped per day), and event counts.
+# Location comes from Vercel's geo headers; no IP addresses are stored.
+# ---------------------------------------------------------------------------
+
+_mem_kv = {}
+_mem_hashes = {}
+
+
+def _kv_cmd(*parts):
+    base = os.environ["KV_REST_API_URL"].rstrip("/")
+    path = "/".join(quote(str(p), safe="") for p in parts)
+    res = http_session.get(
+        f"{base}/{path}",
+        headers={"Authorization": f"Bearer {os.environ['KV_REST_API_TOKEN']}"},
+        timeout=10,
+    )
+    res.raise_for_status()
+    return (res.json() or {}).get("result")
+
+
+def _kv_set_nx(key, value, ttl=None):
+    if not _kv_configured():
+        if key in _mem_kv:
+            return False
+        _mem_kv[key] = value
+        return True
+    parts = ["set", key, value, "NX"]
+    if ttl:
+        parts += ["EX", ttl]
+    return _kv_cmd(*parts) == "OK"
+
+
+def _kv_hincr(key, field, amount=1):
+    if not _kv_configured():
+        h = _mem_hashes.setdefault(key, {})
+        h[field] = int(h.get(field, 0)) + amount
+        return h[field]
+    return int(_kv_cmd("hincrby", key, field, amount))
+
+
+def _kv_hgetall(key):
+    if not _kv_configured():
+        return dict(_mem_hashes.get(key, {}))
+    result = _kv_cmd("hgetall", key) or {}
+    if isinstance(result, list):
+        return {result[i]: result[i + 1] for i in range(0, len(result) - 1, 2)}
+    return result
+
+
+def _client_ip():
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.remote_addr or ""
+
+
+def _is_private_ip(ip):
+    return (
+        ip.startswith("10.")
+        or ip.startswith("192.168.")
+        or ip.startswith("127.")
+        or (ip.startswith("172.") and ip.split(".")[1:2] and 16 <= int(ip.split(".")[1]) <= 31)
+        or ip in ("", "::1")
+    )
+
+
+_mem_geo_cache = {}
+
+
+def _geo():
+    """Country/region/city for this request.
+
+    Primary: ip-api.com lookup of the client IP (server-side only; the IP
+    itself is never stored — KV cache keys are a hash of it, values hold
+    only country/region/city). Fallback: Vercel geo headers.
+    """
+    ip = _client_ip()
+    if ip and not _is_private_ip(ip):
+        import hashlib
+        cache_key = "geo:" + hashlib.sha256(ip.encode()).hexdigest()[:16]
+        cached = _mem_geo_cache.get(cache_key)
+        if cached is None and _kv_configured():
+            try:
+                raw = _kv_cmd("get", cache_key)
+                cached = json.loads(raw) if raw else None
+            except Exception:
+                cached = None
+        if cached:
+            return cached[0], cached[1], cached[2]
+        try:
+            res = http_session.get(
+                f"http://ip-api.com/json/{ip}?fields=status,countryCode,regionName,city",
+                timeout=2,
+            )
+            data = res.json() or {}
+            if data.get("status") == "success" and data.get("countryCode"):
+                geo = (
+                    str(data["countryCode"]).upper()[:2],
+                    str(data.get("regionName") or "")[:64],
+                    str(data.get("city") or "")[:64],
+                )
+                _mem_geo_cache[cache_key] = geo
+                if _kv_configured():
+                    try:
+                        _kv_cmd("set", cache_key, json.dumps(geo), "EX", 86400)
+                    except Exception:
+                        pass
+                return geo
+        except Exception:
+            pass
+    country = (request.headers.get("x-vercel-ip-country") or "XX").upper()[:2]
+    region = (request.headers.get("x-vercel-ip-country-region") or "")[:64]
+    city = (request.headers.get("x-vercel-ip-city") or "")[:64]
+    return country, region, city
+
+
+def _today_utc():
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def _browser_family():
+    b = (request.headers.get("X-Browser-Family") or "").lower()
+    return b if b in ("chrome", "edge", "firefox", "safari", "unknown") else "unknown"
+
+
+def _ext_version():
+    v = (request.headers.get("X-Extension-Version") or "")[:24]
+    return v if v and all(c.isalnum() or c in ".-" for c in v) else "unknown"
+
+
+def _valid_install_id(value):
+    return bool(value) and 8 <= len(value) <= 64 and all(c.isalnum() or c == "-" for c in value)
+
+
+def _record_install(install_id, country, version):
+    first = _kv_set_nx(
+        f"analytics:install:{install_id}",
+        f"{country}|{version}|{int(time.time())}",
+    )
+    if first:
+        day = _today_utc()
+        _kv_hincr("analytics:installs:total", "count")
+        _kv_hincr(f"analytics:installs:{day}", "total")
+        _kv_hincr(f"analytics:installs:{day}", f"country:{country}")
+        _kv_hincr(f"analytics:installs:{day}", f"version:{version}")
+        _kv_hincr(f"analytics:installs:{day}", f"version:{version}")
+        _kv_hincr(f"analytics:installs:{day}", f"browser:{_browser_family()}")
+    return first
+
+
+def _record_active(install_id, country, version):
+    day = _today_utc()
+    first = _kv_set_nx(f"analytics:active:{day}:{install_id}", "1", ttl=172800)
+    if first:
+        _kv_hincr(f"analytics:active:{day}", "total")
+        _kv_hincr(f"analytics:active:{day}", f"country:{country}")
+        _kv_hincr(f"analytics:active:{day}", f"version:{version}")
+        _kv_hincr(f"analytics:active:{day}", f"browser:{_browser_family()}")
+    return first
+
+
+def _record_event(event, country):
+    day = _today_utc()
+    _kv_hincr(f"analytics:events:{day}", event)
+    _kv_hincr(f"analytics:events:{day}:{event}", country)
+
+
+ANALYTICS_EVENTS = {"install", "update", "daily_active", "organize_success", "organize_error", "popup_open", "tip_opened", "notes_created", "notes_deleted", "uninstall"}
+
+
+@app.route('/api/analytics', methods=['POST'])
+def analytics_event():
+    data = request.get_json(silent=True) or {}
+    event = str(data.get("event", "") or "")
+    install_id = str(data.get("installId", "") or request.headers.get("X-Install-Id", "") or "")
+    if event not in ANALYTICS_EVENTS or not _valid_install_id(install_id):
+        return jsonify({"error": "invalid event"}), 400
+    country, _region, _city = _geo()
+    version = _ext_version()
+    try:
+        first_install = False
+        if event in ("install", "update"):
+            first_install = _record_install(install_id, country, version)
+            _record_event(event, country)
+        elif event == "daily_active":
+            _record_active(install_id, country, version)
+            _record_event(event, country)
+        else:
+            _record_event(event, country)
+            if event == "organize_success":
+                _record_active(install_id, country, version)
+                meta = data.get("meta") or {}
+                try:
+                    tabs_n = int(meta.get("tabs", 0))
+                    groups_n = int(meta.get("groups", 0))
+                except Exception:
+                    tabs_n, groups_n = 0, 0
+                if tabs_n > 0:
+                    bucket = "<5" if tabs_n < 5 else "5-9" if tabs_n < 10 else "10-19" if tabs_n < 20 else "20+"
+                    _kv_hincr(f"analytics:organize:tabs:{_today_utc()}", bucket)
+                if groups_n > 0:
+                    _kv_hincr(f"analytics:organize:groups:{_today_utc()}", str(min(groups_n, 20)))
+    except Exception:
+        print(f"Backend: analytics write failed: {traceback.format_exc()}")
+        return jsonify({"error": "analytics unavailable"}), 503
+    return jsonify({"success": True, "firstInstall": first_install}), 200
+
+
+@app.route('/api/analytics/uninstall', methods=['GET'])
+def analytics_uninstall():
+    # Fired by Chrome via runtime.setUninstallURL when the user removes the
+    # extension. Counts net installs; install ids are anonymous.
+    install_id = str(request.args.get("installId", "") or "")
+    if not _valid_install_id(install_id):
+        return jsonify({"error": "invalid installId"}), 400
+    country, _region, _city = _geo()
+    try:
+        first = _kv_set_nx(f"analytics:uninstalled:{install_id}", _today_utc())
+        if first:
+            _kv_hincr("analytics:uninstalls:total", "count")
+            _kv_hincr(f"analytics:uninstalls:{_today_utc()}", f"country:{country}")
+    except Exception:
+        return jsonify({"error": "analytics unavailable"}), 503
+    return jsonify({"success": True}), 200
+
+
+@app.route('/api/admin/analytics', methods=['GET'])
+def admin_analytics():
+    if not _is_admin():
+        return jsonify({"error": "Not signed in"}), 401
+    day = _today_utc()
+    installs_total = _kv_hgetall("analytics:installs:total")
+    active_today = _kv_hgetall(f"analytics:active:{day}")
+    events_today = _kv_hgetall(f"analytics:events:{day}")
+    events_by_country = {}
+    for event in list(events_today.keys()):
+        events_by_country[event] = _kv_hgetall(f"analytics:events:{day}:{event}")
+    last7 = {}
+    active_last7 = {}
+    for offset in range(7):
+        d = time.strftime("%Y-%m-%d", time.gmtime(time.time() - offset * 86400))
+        last7[d] = _kv_hgetall(f"analytics:installs:{d}").get("total", 0)
+        active_last7[d] = _kv_hgetall(f"analytics:active:{d}").get("total", 0)
+    uninstalls_total = _kv_hgetall("analytics:uninstalls:total")
+    uninstalls_count = int(uninstalls_total.get("count", 0) or 0)
+    installs_today_h = _kv_hgetall(f"analytics:installs:{day}")
+    uninstalls_today_h = _kv_hgetall(f"analytics:uninstalls:{day}")
+    return jsonify({
+        "installsTotal": int(installs_total.get("count", 0) or 0),
+        "uninstallsTotal": uninstalls_count,
+        "netInstalls": max(0, int(installs_total.get("count", 0) or 0) - uninstalls_count),
+        "installsToday": {
+            "total": int(installs_today_h.get("total", 0) or 0),
+            "byCountry": {k.split(":", 1)[1]: int(v) for k, v in installs_today_h.items() if k.startswith("country:")},
+            "byVersion": {k.split(":", 1)[1]: int(v) for k, v in installs_today_h.items() if k.startswith("version:")},
+            "byBrowser": {k.split(":", 1)[1]: int(v) for k, v in installs_today_h.items() if k.startswith("browser:")},
+        },
+        "uninstallsToday": int(sum(int(v) for v in uninstalls_today_h.values()) or 0),
+        "organizeTabsToday": _kv_hgetall(f"analytics:organize:tabs:{day}"),
+        "organizeGroupsToday": _kv_hgetall(f"analytics:organize:groups:{day}"),
+        "activeToday": {
+            "total": int(active_today.get("total", 0) or 0),
+            "byCountry": {k.split(":", 1)[1]: int(v) for k, v in active_today.items() if k.startswith("country:")},
+            "byVersion": {k.split(":", 1)[1]: int(v) for k, v in active_today.items() if k.startswith("version:")},
+        },
+        "activeTodayByCountry": {k.split(":", 1)[1]: int(v) for k, v in active_today.items() if k.startswith("country:")},
+        "eventsToday": {k: int(v) for k, v in events_today.items()},
+        "eventsTodayByCountry": events_by_country,
+        "installsLast7Days": last7,
+        "activeLast7Days": active_last7,
+        "date": day,
+    }), 200
+
+
+ANALYTICS_PAGE_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Analytics — Tab Wrapper</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet" />
+<style>
+  :root { --ink:#14204f; --chalk:#f7f7f2; --sun:#ffdd00; --muted:#4a5680; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; color:var(--ink);
+    background:
+      radial-gradient(700px 380px at 12% 0%, rgba(65,105,225,.45), transparent 70%),
+      radial-gradient(560px 340px at 95% 100%, rgba(255,221,0,.14), transparent 70%),
+      linear-gradient(180deg,#0e2a66,#081a44);
+    font-family:'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
+  .wrap { max-width:1060px; margin:0 auto; padding:30px 22px 56px; }
+  header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+  h1 { margin:0; font-family:'Space Grotesk','DM Sans',sans-serif; font-size:30px; color:var(--chalk); text-shadow:3px 3px 0 var(--ink); }
+  .sub { color:#c9d4ea; font-size:13px; }
+  .spacer { flex:1; }
+  .btn { display:inline-flex; align-items:center; padding:9px 16px; border:3px solid #000; border-radius:10px;
+    font:inherit; font-size:13px; font-weight:700; cursor:pointer; text-decoration:none;
+    background:var(--chalk); color:var(--ink); box-shadow:4px 4px 0 #000; transition:transform .06s ease, box-shadow .06s ease; }
+  .btn:hover { transform:translate(2px,2px); box-shadow:2px 2px 0 #000; }
+  .btn:active { transform:translate(4px,4px); box-shadow:0 0 0 #000; }
+  .btn-sun { background:var(--sun); color:#000; }
+  .btn:focus-visible, .tab:focus-visible { outline:3px solid var(--sun); outline-offset:2px; }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; background:var(--chalk); border:4px solid #000; border-radius:16px;
+    box-shadow:6px 6px 0 #000; padding:8px; margin-bottom:20px; }
+  .tab { border:3px solid transparent; background:transparent; color:var(--muted); font:inherit; font-size:14px; font-weight:700;
+    padding:8px 16px; border-radius:10px; cursor:pointer; }
+  .tab:hover { color:var(--ink); }
+  .tab.on { background:var(--sun); color:#000; border-color:#000; box-shadow:3px 3px 0 #000; }
+  .hidden { display:none !important; }
+  body[data-view="installs"] .bar.warm { display:none !important; }
+  body[data-view="active"] .bar:not(.warm) { display:none !important; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:16px; margin-bottom:18px; }
+  .kpi, .panel { background:var(--chalk); border:4px solid #000; border-radius:18px; box-shadow:7px 7px 0 #000; }
+  .kpi { padding:18px 20px; }
+  .kpi .n { font-family:'Space Grotesk','DM Sans',sans-serif; font-size:34px; font-weight:700; line-height:1; }
+  .kpi .l { margin-top:6px; font-size:12px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; color:var(--muted); }
+  .kpi .d { margin-top:3px; font-size:12px; color:#8a93ad; }
+  .panel { padding:20px; margin-bottom:18px; }
+  .panel h2 { margin:0 0 4px; font-family:'Space Grotesk','DM Sans',sans-serif; font-size:19px; }
+  .panel .note { margin:0 0 16px; font-size:13px; color:var(--muted); }
+  .chart { display:flex; align-items:flex-end; gap:10px; height:190px; padding-top:8px; }
+  .col { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%; }
+  .col .v { font-size:12px; color:var(--muted); margin-bottom:5px; font-weight:700; }
+  .col .bar { width:100%; max-width:54px; background:var(--ink); border:2.5px solid #000; border-radius:7px 7px 0 0; min-height:2px; }
+  .col .bar.warm { background:var(--sun); }
+  .col .lab { margin-top:7px; font-size:11px; color:#8a93ad; }
+  .panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:18px; }
+  .panels .panel { margin-bottom:0; }
+  .row { display:grid; grid-template-columns:1fr auto; gap:12px; padding:7px 0; border-bottom:1px solid #e4e0cf; font-size:14px; }
+  .row:last-child { border-bottom:0; }
+  .pct { color:#8a93ad; font-size:12px; margin-left:8px; }
+  .val { font-weight:700; }
+  .track { height:8px; background:#e9e4d2; border:2px solid #000; border-radius:999px; margin:3px 0 9px; overflow:hidden; }
+  .track i { display:block; height:100%; background:var(--ink); }
+  .track i.sun { background:var(--sun); }
+  .empty { color:#8a93ad; font-size:14px; padding:8px 0; }
+  .foot { color:#c9d4ea; font-size:12px; margin-top:18px; }
+  h3 { margin:16px 0 6px; font-size:14px; font-family:'Space Grotesk','DM Sans',sans-serif; }
+</style></head><body data-view="overview">
+<main class="wrap">
+  <header>
+    <h1>Analytics</h1>
+    <span class="sub">Tab Wrapper · <span id="dateLine">—</span></span>
+    <span class="spacer"></span>
+    <button class="btn btn-sun" id="refresh" type="button">Refresh</button>
+    <a class="btn" href="/admin">← Campaign console</a>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Analytics views">
+    <button class="tab on" role="tab" aria-selected="true" data-view="overview" type="button">Overview</button>
+    <button class="tab" role="tab" aria-selected="false" data-view="installs" type="button">Installs</button>
+    <button class="tab" role="tab" aria-selected="false" data-view="active" type="button">Active users</button>
+    <button class="tab" role="tab" aria-selected="false" data-view="geography" type="button">Geography</button>
+  </nav>
+
+  <section class="kpis">
+    <div class="kpi" data-views="overview installs"><div class="n" id="k-installs">—</div><div class="l">Total installs</div><div class="d" id="k-installs-d"></div></div>
+    <div class="kpi" data-views="overview installs"><div class="n" id="k-net">—</div><div class="l">Net installs</div><div class="d" id="k-net-d"></div></div>
+    <div class="kpi" data-views="overview installs"><div class="n" id="k-rate">—</div><div class="l">Uninstall rate</div><div class="d">uninstalls ÷ installs, all-time</div></div>
+    <div class="kpi" data-views="overview active"><div class="n" id="k-active">—</div><div class="l">Active today</div><div class="d">unique installs, deduped daily</div></div>
+  </section>
+
+  <section class="panel" data-views="overview installs active">
+    <h2 id="chartTitle">Installs and active installs — last 7 days</h2>
+    <p class="note" id="chartNote">New unique installs (dark) vs. installs active that day (yellow).</p>
+    <div class="chart" id="chart"><p class="empty">Loading…</p></div>
+  </section>
+
+  <section class="panel" data-views="overview installs">
+    <h2>Installs today</h2>
+    <div id="installsToday"><p class="empty">Loading…</p></div>
+    <h3>By country</h3>
+    <div id="installsCountry"><p class="empty">—</p></div>
+    <h3>By browser</h3>
+    <div id="installsBrowser"><p class="empty">—</p></div>
+  </section>
+
+  <div class="panels">
+    <section class="panel" data-views="overview active geography">
+      <h2>Geography</h2>
+      <p class="note">Active today by country.</p>
+      <div id="geo"><p class="empty">Loading…</p></div>
+    </section>
+    <section class="panel" data-views="overview active installs">
+      <h2>Version adoption</h2>
+      <p class="note">Active today by extension version.</p>
+      <div id="ver"><p class="empty">Loading…</p></div>
+    </section>
+    <section class="panel" data-views="overview active">
+      <h2>Core action</h2>
+      <p class="note">Organize runs today — the reason the extension exists.</p>
+      <div id="core"><p class="empty">Loading…</p></div>
+    </section>
+    <section class="panel" data-views="overview installs">
+      <h2>Today</h2>
+      <p class="note">Installs vs. uninstalls today.</p>
+      <div id="today"><p class="empty">Loading…</p></div>
+    </section>
+  </div>
+  <p class="foot">First-party counts by anonymous install ID · location via IP-API lookup (IP never stored) · counts start when v1.0.8 ships</p>
+</main>
+<script>
+  function esc(v) { return String(v).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function pctRows(obj, sun) {
+    var keys = Object.keys(obj || {});
+    var total = keys.reduce(function (s, k) { return s + (obj[k] || 0); }, 0);
+    if (!keys.length) return '<p class="empty">No data yet</p>';
+    keys.sort(function (a, b) { return obj[b] - obj[a]; });
+    return keys.map(function (k) {
+      var v = obj[k] || 0, p = total ? Math.round((v / total) * 100) : 0;
+      return '<div class="row"><span>' + esc(k) + '<span class="pct">' + p + '%</span></span>' +
+        '<span class="val">' + v + '</span></div>' +
+        '<div class="track"><i class="' + (sun ? 'sun' : '') + '" style="width:' + p + '%"></i></div>';
+    }).join('');
+  }
+  function simpleRows(rows) {
+    if (!rows.length) return '<p class="empty">No data yet</p>';
+    return rows.map(function (r) {
+      return '<div class="row"><span>' + esc(r[0]) + '</span><span class="val">' + esc(r[1]) + '</span></div>';
+    }).join('');
+  }
+  var TITLES = {
+    overview: ['Installs and active installs — last 7 days', 'New unique installs (dark) vs. installs active that day (yellow).'],
+    installs: ['Installs — last 7 days', 'New unique installs per day (dark bars).'],
+    active: ['Active installs — last 7 days', 'Installs active that day (yellow bars).'],
+    geography: ['Geography', 'Where active installs are, today.']
+  };
+  function setView(view) {
+    document.body.dataset.view = view;
+    document.querySelectorAll('.tab').forEach(function (t) {
+      var on = t.dataset.view === view;
+      t.classList.toggle('on', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-views]').forEach(function (el) {
+      el.classList.toggle('hidden', el.dataset.views.split(' ').indexOf(view) === -1);
+    });
+    var title = TITLES[view] || TITLES.overview;
+    document.getElementById('chartTitle').textContent = title[0];
+    document.getElementById('chartNote').textContent = title[1];
+  }
+  document.querySelectorAll('.tab').forEach(function (t) {
+    t.addEventListener('click', function () { setView(t.dataset.view); });
+  });
+  function load() {
+    fetch('/api/admin/analytics').then(function (r) { return r.json(); }).then(function (a) {
+      document.getElementById('dateLine').textContent = a.date || '';
+      document.getElementById('k-installs').textContent = a.installsTotal || 0;
+      document.getElementById('k-net').textContent = a.netInstalls || 0;
+      document.getElementById('k-active').textContent = (a.activeToday || {}).total || 0;
+      document.getElementById('k-installs-d').textContent = '+' + ((a.installsToday || {}).total || 0) + ' today';
+      document.getElementById('k-net-d').textContent = (a.uninstallsTotal || 0) + ' uninstalled, ever';
+      var rate = a.installsTotal ? Math.round(((a.uninstallsTotal || 0) / a.installsTotal) * 1000) / 10 : 0;
+      document.getElementById('k-rate').textContent = rate + '%';
+
+      var days = Object.keys(a.installsLast7Days || {}).sort();
+      var act = a.activeLast7Days || {};
+      var max = 1;
+      days.forEach(function (d) { max = Math.max(max, a.installsLast7Days[d] || 0, act[d] || 0); });
+      document.getElementById('chart').innerHTML = days.map(function (d) {
+        var iv = a.installsLast7Days[d] || 0, av = act[d] || 0;
+        return '<div class="col"><span class="v">' + iv + ' / ' + av + '</span>' +
+          '<span class="bar" style="height:' + Math.round((iv / max) * 128) + 'px"></span>' +
+          '<span class="bar warm" style="height:' + Math.round((av / max) * 128) + 'px; margin-top:3px;"></span>' +
+          '<span class="lab">' + esc(d.slice(5)) + '</span></div>';
+      }).join('') || '<p class="empty">No data yet</p>';
+
+      var ti = a.installsToday || {};
+      document.getElementById('installsToday').innerHTML = simpleRows([
+        ['Installs today', ti.total || 0],
+        ['Uninstalls today', a.uninstallsToday || 0]
+      ]);
+      document.getElementById('installsCountry').innerHTML = pctRows(ti.byCountry || {}, true);
+      document.getElementById('installsBrowser').innerHTML = pctRows(ti.byBrowser || {});
+      document.getElementById('geo').innerHTML = pctRows(a.activeTodayByCountry || {}, true);
+      document.getElementById('ver').innerHTML = pctRows((a.activeToday || {}).byVersion || {});
+      var ev = a.eventsToday || {};
+      document.getElementById('core').innerHTML = simpleRows([
+        ['Successful organizes', ev.organize_success || 0],
+        ['Failed organizes', ev.organize_error || 0],
+        ['Popup opens', ev.popup_open || 0],
+        ['Tip page opened', ev.tip_opened || 0]
+      ]) + '<p class="empty">By tab count today: ' + esc(JSON.stringify(a.organizeTabsToday || {})) + '</p>';
+      document.getElementById('today').innerHTML = simpleRows([
+        ['Installs today', ti.total || 0],
+        ['Uninstalls today', a.uninstallsToday || 0],
+        ['Active today', (a.activeToday || {}).total || 0]
+      ]);
+    }).catch(function () {
+      document.getElementById('chart').innerHTML = '<p class="empty">Unavailable — press Refresh.</p>';
+    });
+  }
+  document.getElementById('refresh').onclick = load;
+  load();
+</script>
+</body></html>"""
+
+
+@app.route('/admin/analytics', methods=['GET'])
+def admin_analytics_page():
+    if not _is_admin():
+        return redirect("/admin")
+    resp = make_response(ANALYTICS_PAGE_HTML, 200)
+    resp.headers["Content-Type"] = "text/html; charset=utf-8"
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
 
 if __name__ == '__main__':
     app.run()

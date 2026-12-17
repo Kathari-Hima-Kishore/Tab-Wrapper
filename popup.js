@@ -5,6 +5,11 @@
 const api = typeof browser !== 'undefined' ? browser : chrome;
 
 document.addEventListener('DOMContentLoaded', async () => {
+    // Anonymous usage count (no tab data leaves the device with this event).
+    try { await api.runtime.sendMessage({ action: 'analyticsEvent', event: 'popup_open' }); } catch (e) { /* background may be waking */ }
+    function trackEvent(event) {
+        try { Promise.resolve(api.runtime.sendMessage({ action: 'analyticsEvent', event })).catch(() => {}); } catch (e) { /* noop */ }
+    }
     // Get DOM elements
     const elements = {
         initialState: document.getElementById('initialState'),
@@ -613,6 +618,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (!title.trim() && !body.trim()) return;
             note = createNote();
             notes.push(note);
+            trackEvent('notes_created');
             activeNoteId = note.id;
             elements.noteEditorMode.textContent = 'Editing note';
             elements.noteEditorDelete.hidden = false;
@@ -637,7 +643,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     function deleteNote(id) {
+        const before = notes.length;
         notes = notes.filter((n) => n.id !== id);
+        if (notes.length < before) trackEvent('notes_deleted');
         persistNotes();
         if (activeNoteId === id) {
             closeEditor();
@@ -652,7 +660,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         // "just re-render" branch instead of recursing through closeEditor.
         const id = activeNoteId;
         activeNoteId = null;
+        const beforeDelete = notes.length;
         notes = notes.filter((n) => n.id !== id);
+        if (notes.length < beforeDelete) trackEvent('notes_deleted');
         persistNotes();
         closeEditor();
     }

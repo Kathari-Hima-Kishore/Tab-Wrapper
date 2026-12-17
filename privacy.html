@@ -25,6 +25,9 @@
     
     <h2>Data Storage</h2>
     <p>We do not store, sell, or share your tab data with third parties. All data is processed in real-time and discarded immediately after categorization.</p>
+
+    <h2>Anonymous Analytics</h2>
+    <p>To count installs and understand which countries use Tab Wrapper, the extension sends simple anonymous usage events to our backend (install, daily-active check-in, popup opened, organize succeeded/failed). Each event carries a random install ID generated on your device and stored only locally, plus the extension version. Our server derives your country/region/city by looking up the request IP with the IP-API geolocation service (falling back to Vercel's geo headers); the IP address itself is never stored — only the derived country aggregates and a hashed cache key. No tab titles, URLs, or page contents are ever sent with these events, and the install ID cannot identify you personally.</p>
     
     <h2>Permissions</h2>
     <p>This extension requires the following permissions:</p>
@@ -33,11 +36,15 @@
         <li><strong>tabGroups</strong> - To create and manage tab groups</li>
         <li><strong>storage</strong> - To save your preferences locally</li>
         <li><strong>windows</strong> - To access window information</li>
+        <li><strong>alarms</strong> - To periodically check the backend for an optional support tip page</li>
     </ul>
+
+    <h2>Support Campaign Checks</h2>
+    <p>Every 5 minutes the extension asks our backend whether a support campaign is active, so it can optionally open a one-time support page in a new tab. This check sends no tab data and no personal information; it only records locally when it last checked and which campaign (if any) it has already shown.</p>
     
     <h2>Contact</h2>
     <p>For questions about this privacy policy, contact us at: <a href="https://github.com/Kathari-Hima-Kishore/Tab-Wrapper">GitHub</a></p>
     
-    <p><em>Last updated: March 2026</em></p>
+    <p><em>Last updated: December 2026</em></p>
 </body>
 </html>

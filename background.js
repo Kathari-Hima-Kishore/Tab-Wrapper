@@ -3,6 +3,9 @@
 // Cross-browser compatible: Chrome, Edge, Firefox, Brave
 
 const BACKEND_URL = 'https://tab-wrapper-khks-projects-0ec29871.vercel.app/api/organize';
+const TIP_CAMPAIGN_URL = 'https://tab-wrapper-khks-projects-0ec29871.vercel.app/api/tip-campaign';
+const TIP_PAGE_URL = 'https://tab-wrapper-khks-projects-0ec29871.vercel.app/tip';
+const ANALYTICS_URL = 'https://tab-wrapper-khks-projects-0ec29871.vercel.app/api/analytics';
 
 // Cross-browser API wrapper
 const api = typeof browser !== 'undefined' ? browser : chrome;
@@ -12,8 +15,44 @@ const hasTabGroupsAPI = () => {
     return typeof api.tabGroups !== 'undefined' || typeof api.tabs.group !== 'undefined';
 };
 
+// Anonymous install id: random, stored only on this device. Used to count
+// unique installs / daily actives without identifying the person.
+async function getInstallId() {
+    const stored = await api.storage.local.get(['twInstallId']);
+    if (stored.twInstallId) return stored.twInstallId;
+    const id = (crypto.randomUUID ? crypto.randomUUID() : `id-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+    await api.storage.local.set({ twInstallId: id });
+    return id;
+}
+
+function browserFamily() {
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+    if (/Edg\//.test(ua)) return 'edge';
+    if (/Firefox\//.test(ua)) return 'firefox';
+    if (/Chrome\//.test(ua)) return 'chrome';
+    if (/Safari\//.test(ua)) return 'safari';
+    return 'unknown';
+}
+
+function sendAnalyticsEvent(event, meta) {
+    return getInstallId().then(installId => fetch(ANALYTICS_URL, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Install-Id': installId,
+            'X-Extension-Version': api.runtime.getManifest().version,
+            'X-Browser-Family': browserFamily()
+        },
+        body: JSON.stringify({ event, installId, meta: meta || {} })
+    }).then(r => r.ok).catch(() => false));
+}
+
 // Listen for messages from popup
 api.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.action === 'analyticsEvent') {
+        sendAnalyticsEvent(message.event).then(() => sendResponse({ success: true }));
+        return true;
+    }
     if (message.action === 'organizeTabs') {
         organizeTabsWithAI().then(result => {
             sendResponse(result);
@@ -54,6 +93,7 @@ async function organizeTabsWithAI() {
         );
 
         if (scriptableTabs.length < 2) {
+            sendAnalyticsEvent('organize_error');
             return {
                 success: false,
                 error: 'Need at least 2 web pages to organize.'
@@ -122,6 +162,7 @@ async function organizeTabsWithAI() {
         await clearExistingGroups(targetWindow.id);
         const createdGroups = await createTabGroups(data.groups, targetWindow.id);
         
+        sendAnalyticsEvent('organize_success', { tabs: scriptableTabs.length, groups: createdGroups.length });
         return {
             success: true,
             groupCount: createdGroups.length,
@@ -129,6 +170,7 @@ async function organizeTabsWithAI() {
         };
 
     } catch (error) {
+        sendAnalyticsEvent('organize_error');
         console.error('Tab Wrapper: Error:', error);
         return { success: false, error: error.message || 'Unknown error.' };
     }
@@ -206,3 +248,142 @@ async function createTabGroups(groups, windowId) {
     }
     return createdGroups;
 }
+
+// ---------------------------------------------------------------------------
+// Support-tip campaigns
+//
+// The owner triggers a campaign from /admin on the backend. This worker
+// polls every 5 minutes; a campaign this install has not shown yet opens
+// /tip in a new tab exactly once. If the extension was offline (no poll
+// for over 10 minutes) when the campaign started, opening is deferred by
+// a 5-minute cooldown handled here in the extension, not the backend.
+// ---------------------------------------------------------------------------
+
+const TIP_POLL_ALARM = 'tw-tip-poll';
+const TIP_OPEN_ALARM = 'tw-tip-open';
+const TIP_POLL_PERIOD_MIN = 5;
+const TIP_COOLDOWN_MS = 5 * 60 * 1000;
+const TIP_OFFLINE_GAP_MS = 10 * 60 * 1000;
+
+async function tipState() {
+    const stored = await api.storage.local.get([
+        'twLastPollAt', 'twShownCampaignId', 'twPendingCampaignId'
+    ]);
+    return {
+        lastPollAt: stored.twLastPollAt || 0,
+        shownCampaignId: stored.twShownCampaignId || null,
+        pendingCampaignId: stored.twPendingCampaignId || null
+    };
+}
+
+async function saveTipState(patch) {
+    await api.storage.local.set(patch);
+}
+
+async function fetchTipCampaign() {
+    const installId = await getInstallId();
+    const response = await fetch(TIP_CAMPAIGN_URL, {
+        cache: 'no-store',
+        headers: {
+            'X-Install-Id': installId,
+            'X-Extension-Version': api.runtime.getManifest().version,
+            'X-Browser-Family': browserFamily()
+        }
+    });
+    if (!response.ok) throw new Error(`Tip campaign check failed: ${response.status}`);
+    return response.json();
+}
+
+async function openTipPage(campaignId) {
+    sendAnalyticsEvent('tip_opened');
+    await saveTipState({ twShownCampaignId: campaignId, twPendingCampaignId: null });
+    await api.tabs.create({ url: TIP_PAGE_URL });
+}
+
+async function pollTipCampaign() {
+    const state = await tipState();
+    const now = Date.now();
+    let campaign;
+    try {
+        campaign = await fetchTipCampaign();
+    } catch (error) {
+        console.warn('Tab Wrapper: tip campaign poll failed:', error.message);
+        return;
+    }
+
+    if (!campaign.active || !campaign.campaignId) {
+        if (state.pendingCampaignId) {
+            api.alarms.clear(TIP_OPEN_ALARM);
+            await saveTipState({ twPendingCampaignId: null });
+        }
+        await saveTipState({ twLastPollAt: now });
+        return;
+    }
+
+    if (campaign.campaignId === state.shownCampaignId ||
+        campaign.campaignId === state.pendingCampaignId) {
+        await saveTipState({ twLastPollAt: now });
+        return;
+    }
+
+    const wasOffline = !state.lastPollAt || (now - state.lastPollAt > TIP_OFFLINE_GAP_MS);
+    if (wasOffline) {
+        // Extension missed the trigger moment: cooldown before opening.
+        await saveTipState({ twPendingCampaignId: campaign.campaignId, twLastPollAt: now });
+        api.alarms.create(TIP_OPEN_ALARM, { when: now + TIP_COOLDOWN_MS });
+        return;
+    }
+
+    await saveTipState({ twLastPollAt: now });
+    await openTipPage(campaign.campaignId);
+}
+
+async function openPendingTipCampaign() {
+    const state = await tipState();
+    if (!state.pendingCampaignId || state.pendingCampaignId === state.shownCampaignId) return;
+    let campaign;
+    try {
+        campaign = await fetchTipCampaign();
+    } catch (error) {
+        console.warn('Tab Wrapper: tip cooldown check failed:', error.message);
+        return;
+    }
+    await saveTipState({ twLastPollAt: Date.now() });
+    if (campaign.active && campaign.campaignId === state.pendingCampaignId) {
+        await openTipPage(campaign.campaignId);
+    } else {
+        await saveTipState({ twPendingCampaignId: null });
+    }
+}
+
+function ensureTipPollAlarm() {
+    try {
+        api.alarms.create(TIP_POLL_ALARM, { periodInMinutes: TIP_POLL_PERIOD_MIN });
+    } catch (error) {
+        console.warn('Tab Wrapper: could not schedule tip poll:', error.message);
+    }
+}
+
+ensureTipPollAlarm();
+
+api.runtime.onInstalled.addListener((details) => {
+    ensureTipPollAlarm();
+    getInstallId().then(installId => {
+        try {
+            api.runtime.setUninstallURL(
+                `${ANALYTICS_URL}/uninstall?installId=${encodeURIComponent(installId)}&version=${encodeURIComponent(api.runtime.getManifest().version)}`
+            );
+        } catch (e) { /* uninstall pings are best-effort */ }
+    });
+    sendAnalyticsEvent(details && details.reason === 'update' ? 'update' : 'install');
+    sendAnalyticsEvent('daily_active');
+    pollTipCampaign().catch(error => console.warn('Tab Wrapper: initial tip poll failed:', error.message));
+});
+
+api.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === TIP_POLL_ALARM) {
+        pollTipCampaign().catch(error => console.warn('Tab Wrapper: tip poll failed:', error.message));
+    } else if (alarm.name === TIP_OPEN_ALARM) {
+        openPendingTipCampaign().catch(error => console.warn('Tab Wrapper: tip cooldown open failed:', error.message));
+    }
+});
