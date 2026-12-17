@@ -221,8 +221,23 @@ def _current_campaign():
     }
 
 
+def _admin_idle_seconds():
+    try:
+        return max(1, int(os.environ.get("ADMIN_SESSION_IDLE_SECONDS", "1800")))
+    except ValueError:
+        return 1800
+
+
 def _is_admin():
-    return bool(session.get("admin"))
+    if not session.get("admin"):
+        return False
+    now = int(time.time())
+    last_seen = int(session.get("admin_last_seen") or session.get("admin_login_at") or 0)
+    if not last_seen or now - last_seen > _admin_idle_seconds():
+        session.clear()
+        return False
+    session["admin_last_seen"] = now
+    return True
 
 
 def _check_totp(code):
@@ -470,6 +485,8 @@ def admin_login():
     if ok_pw and _check_totp(otp):
         session.clear()
         session["admin"] = True
+        session["admin_login_at"] = int(time.time())
+        session["admin_last_seen"] = int(time.time())
         return redirect("/admin")
     return _login_page("Incorrect password or code."), 401
 
@@ -967,7 +984,7 @@ ANALYTICS_PAGE_HTML = """<!doctype html>
     t.addEventListener('click', function () { setView(t.dataset.view); });
   });
   function load() {
-    fetch('/api/admin/analytics').then(function (r) { return r.json(); }).then(function (a) {
+    fetch('/api/admin/analytics').then(function (r) { if (r.status === 401) { location.href = '/admin'; throw new Error('signed out'); } return r.json(); }).then(function (a) {
       document.getElementById('dateLine').textContent = a.date || '';
       document.getElementById('k-installs').textContent = a.installsTotal || 0;
       document.getElementById('k-net').textContent = a.netInstalls || 0;
