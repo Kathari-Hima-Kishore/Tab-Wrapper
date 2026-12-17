@@ -1060,5 +1060,93 @@ def admin_analytics_page():
     return resp
 
 
+ENDPOINT_DESCRIPTIONS = {
+    "/": "Health check",
+    "/api/organize": "Organize tabs with Gemini (POST JSON {tabs:[{id,title,url}]})",
+    "/api/tip-campaign": "Public tip-campaign status for extension polling",
+    "/tip": "Support tip page (warm design, BMC button)",
+    "/admin": "Owner login + campaign console (password + Authenticator)",
+    "/admin/login": "Admin login (form: password + OTP)",
+    "/admin/logout": "Admin logout",
+    "/admin/analytics": "Analytics dashboard page (owner only)",
+    "/api/admin/campaign": "Campaign status / activate / deactivate (owner only)",
+    "/api/admin/analytics": "Analytics JSON for the dashboard (owner only)",
+    "/api/analytics": "Extension telemetry events (install, active, organize, popup, ...)",
+    "/api/analytics/uninstall": "Uninstall ping from chrome.runtime.setUninstallURL",
+    "/api/docs": "This endpoint list as JSON",
+    "/docs": "This endpoint list as a page",
+}
+
+
+def _endpoint_list():
+    items = []
+    for rule in sorted(app.url_map.iter_rules(), key=lambda r: str(r)):
+        if rule.endpoint == "static":
+            continue
+        path = str(rule)
+        items.append({
+            "path": path,
+            "methods": sorted(m for m in rule.methods if m not in ("HEAD", "OPTIONS")),
+            "description": ENDPOINT_DESCRIPTIONS.get(path, ""),
+        })
+    return items
+
+
+@app.route('/api/docs', methods=['GET'])
+def api_docs():
+    resp = jsonify({"endpoints": _endpoint_list()})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp, 200
+
+
+@app.route('/docs', methods=['GET'])
+def docs_page():
+    rows = "".join(
+        f"<tr><td><code>{html_lib.escape(', '.join(e['methods']))}</code></td>"
+        f"<td><code>{html_lib.escape(e['path'])}</code></td>"
+        f"<td>{html_lib.escape(e['description'])}</td></tr>"
+        for e in _endpoint_list()
+    )
+    page = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>API endpoints — Tab Wrapper</title>
+<style>
+  body {{ margin:0; min-height:100vh; padding:32px 20px 56px; color:#3b2314;
+    background:linear-gradient(180deg,#fff1de,#ffe9d2);
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }}
+  .wrap {{ width:min(820px,100%); margin:0 auto; }}
+  h1 {{ margin:0 0 6px; font-size:26px; }}
+  .sub {{ margin:0 0 18px; color:#7a5a3d; font-size:14px; }}
+  table {{ width:100%; border-collapse:collapse; background:#fff; border:4px solid #3b2314;
+    border-radius:16px; box-shadow:6px 6px 0 #3b2314; overflow:hidden; }}
+  th, td {{ text-align:left; padding:10px 14px; border-bottom:1px solid #f0dcc0; font-size:14px; vertical-align:top; }}
+  th {{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:#7a5a3d; background:#fff8ec; }}
+  code {{ font-family:ui-monospace,Consolas,monospace; font-size:13px; }}
+  a {{ color:#b4713b; }}
+</style></head><body>
+<main class="wrap">
+  <h1>Backend endpoints</h1>
+  <p class="sub">Base: <code>https://tab-wrapper-khks-projects-0ec29871.vercel.app</code> · JSON version: <a href="/api/docs">/api/docs</a></p>
+  <table><tr><th>Methods</th><th>Path</th><th>Description</th></tr>{rows}</table>
+</main>
+</body></html>"""
+    resp = make_response(page, 200)
+    resp.headers["Content-Type"] = "text/html; charset=utf-8"
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+try:
+    print(
+        "Tab Wrapper endpoints: "
+        + "; ".join(f"{','.join(e['methods'])} {e['path']}" for e in _endpoint_list()),
+        flush=True,
+    )
+except Exception:
+    pass
+
+
 if __name__ == '__main__':
     app.run()
