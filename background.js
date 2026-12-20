@@ -296,8 +296,9 @@ async function fetchTipCampaign() {
 
 async function openTipPage(campaignId) {
     sendAnalyticsEvent('tip_opened');
+    const installId = await getInstallId();
     await saveTipState({ twShownCampaignId: campaignId, twPendingCampaignId: null });
-    await api.tabs.create({ url: TIP_PAGE_URL });
+    await api.tabs.create({ url: `${TIP_PAGE_URL}?uid=${encodeURIComponent(installId)}` });
 }
 
 async function pollTipCampaign() {
@@ -317,6 +318,18 @@ async function pollTipCampaign() {
             await saveTipState({ twPendingCampaignId: null });
         }
         await saveTipState({ twLastPollAt: now });
+        return;
+    }
+
+    // This install muted support for 30 days: never open the page, and mark
+    // the campaign as seen so it isn't retried every poll during the mute.
+    if (campaign.muted) {
+        await saveTipState({
+            twLastPollAt: now,
+            twShownCampaignId: campaign.campaignId,
+            twPendingCampaignId: null
+        });
+        api.alarms.clear(TIP_OPEN_ALARM);
         return;
     }
 
@@ -349,10 +362,10 @@ async function openPendingTipCampaign() {
         return;
     }
     await saveTipState({ twLastPollAt: Date.now() });
-    if (campaign.active && campaign.campaignId === state.pendingCampaignId) {
+    if (campaign.active && !campaign.muted && campaign.campaignId === state.pendingCampaignId) {
         await openTipPage(campaign.campaignId);
     } else {
-        await saveTipState({ twPendingCampaignId: null });
+        await saveTipState({ twPendingCampaignId: null, twShownCampaignId: state.pendingCampaignId });
     }
 }
 

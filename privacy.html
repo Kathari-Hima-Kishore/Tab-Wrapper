@@ -29,6 +29,9 @@
     <h2>Anonymous Analytics</h2>
     <p>To count installs and understand which countries use Tab Wrapper, the extension sends simple anonymous usage events to our backend (install, daily-active check-in, popup opened, organize succeeded/failed). Each event carries a random install ID generated on your device and stored only locally, plus the extension version. Our server derives your country/region/city by looking up the request IP with the IP-API geolocation service (falling back to Vercel's geo headers); the IP address itself is never stored — only the derived country aggregates and a hashed cache key. No tab titles, URLs, or page contents are ever sent with these events, and the install ID cannot identify you personally.</p>
     
+    <h2>Support Page Mute</h2>
+    <p>If you check "Mute for 30 days" on the support page, we store your anonymous install ID (plus a hashed IP and browser signature for reliable tracking) in our backend for 30 days so the support page is not shown to you again in that period. The record expires automatically and is keyed to your device's anonymous ID, not to your identity.</p>
+
     <h2>Permissions</h2>
     <p>This extension requires the following permissions:</p>
     <ul>

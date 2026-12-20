@@ -263,118 +263,160 @@ def tip_campaign_status():
             pass
     campaign = _current_campaign()
     campaign["tipUrl"] = "/tip"
+    campaign["muted"] = False
+    if _valid_install_id(_iid):
+        rec = _mute_lookup(_iid)
+        if rec:
+            campaign["muted"] = True
+            campaign["mutedUntil"] = int(rec["until"])
     resp = jsonify(campaign)
     resp.headers["Cache-Control"] = "no-store"
     return resp, 200
 
 
 TIP_HTML = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="description" content="Buy Kathari Hima Kishore a coffee for Tab Wrapper." />
-<title>Support keeps it free — Tab Wrapper</title>
+<html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tidy tabs run on coffee — Tab Wrapper</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet" />
 <style>
-    :root { --coffee:#3b2314; --cream:#ffe9d2; --sun:#ffdd00; --caramel:#b4713b; }
-    * { box-sizing: border-box; }
-    html, body { margin: 0; min-height: 100%; }
-    body {
-        background:
-            radial-gradient(560px 340px at 12% 4%, rgba(244,164,97,.45), transparent 70%),
-            radial-gradient(620px 420px at 92% 100%, rgba(255,183,77,.50), transparent 70%),
-            radial-gradient(900px 600px at 50% 55%, rgba(255,221,0,.16), transparent 70%),
-            linear-gradient(180deg, #fff1de 0%, var(--cream) 55%, #ffdfba 100%);
-        color: var(--coffee);
-        font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-        display: grid; place-items: center; min-height: 100vh; padding: 36px 20px 110px;
-    }
-    @keyframes enter { from { opacity:0; transform: translateY(14px); } to { opacity:1; transform:none; } }
-    .enter { animation: enter .7s cubic-bezier(.22,1,.36,1) both; }
-    .d1 { animation-delay:.08s; } .d2 { animation-delay:.16s; }
-    .wrap { width: min(520px,100%); text-align: center; }
-    .cup-wrap { position: relative; width: 132px; height: 132px; margin: 0 auto 28px; }
-    .steam { position: absolute; top: -22px; width: 14px; height: 44px; border-radius: 50%; background: transparent; border-right: 3px solid rgba(180,113,59,.55); animation: steam 2.8s ease-in-out infinite; }
-    .steam.s1 { left: 42px; } .steam.s2 { left: 62px; animation-delay: .9s; } .steam.s3 { left: 82px; animation-delay: 1.7s; }
-    @keyframes steam { 0%,100% { transform: translateY(0) rotate(-4deg); opacity:.35; } 50% { transform: translateY(-8px) rotate(5deg); opacity:.9; } }
-    .cup { position: absolute; inset: 14px 0 0; display: grid; place-items: center; background: var(--sun); border: 4px solid var(--coffee); border-radius: 50%; box-shadow: 6px 6px 0 var(--coffee); transition: transform .18s ease; }
-    .cup img { width: 74px; height: 74px; display: block; }
-    .cup-wrap:hover .cup { transform: translateY(-3px) rotate(-2deg); }
-    h1 { font-family: 'Space Grotesk','DM Sans',sans-serif; font-size: clamp(38px,6vw,54px); line-height: 1.02; margin: 0 0 10px; }
-    .one { margin: 0 0 30px; font-size: 18px; color: #7a5a3d; font-weight: 600; min-height: 1.5em; }
-    #lens { display: inline-block; will-change: filter, transform, opacity; }
-    #lens.run { animation: lensin .95s cubic-bezier(.23,1,.32,1) both; }
-    @keyframes lensin {
-        0% { filter: blur(18px); transform: scale(1.12); opacity: 0; letter-spacing: .08em; }
-        55% { filter: blur(4px); opacity: 1; }
-        100% { filter: blur(0); transform: scale(1); opacity: 1; letter-spacing: 0; }
-    }
-    .campaign { margin: 0 auto 22px; max-width: 38ch; color: var(--caramel); font-weight: 700; }
-    .campaign:empty { display:none; }
-    .bmc img { display:block; margin:0 auto; height:60px !important; width:217px !important; max-width:100%; transition: transform .15s ease; filter: drop-shadow(4px 4px 0 rgba(59,35,20,.9)); }
-    .bmc:hover img { transform: translateY(-2px); }
-    .bmc:active img { transform: translateY(1px); }
-    .bmc:focus-visible { outline: 3px solid var(--caramel); outline-offset: 4px; border-radius: 10px; }
-    .creator-bar { position: fixed; left: 0; right: 0; bottom: 22px; display: flex; justify-content: center; pointer-events: none; }
-    .creator {
-        pointer-events: auto;
-        display: inline-flex; align-items: center; gap: 6px;
-        padding: 10px 18px; background: rgba(255,255,255,.75);
-        border: 3px solid var(--coffee); border-radius: 999px; box-shadow: 4px 4px 0 var(--coffee);
-        font-size: 13px; font-weight: 700; color: var(--coffee); text-decoration: none;
-        backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: transform .15s ease;
-    }
-    .creator:hover { transform: translateY(-2px); }
-    .creator span { color: #7a5a3d; font-weight: 400; }
-    .creator:focus-visible { outline: 3px solid var(--caramel); outline-offset: 3px; }
-    @media (prefers-reduced-motion: reduce) {
-        .enter, .steam { animation: none; }
-        .cup, .bmc img, .creator { transition: none; }
-    }
-</style>
-</head>
-<body>
-    <main class="wrap">
-        <div class="cup-wrap enter" aria-hidden="true">
-            <span class="steam s1"></span><span class="steam s2"></span><span class="steam s3"></span>
-            <div class="cup"><img src="data:image/png;base64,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" alt="" /></div>
-        </div>
-        <h1 class="enter d1">Support keeps it free.</h1>
-        <p class="one enter d1"><span id="lens" class="run">A tip keeps it free.</span></p>
-        <p class="campaign enter d2" id="campaignMessage">__CAMPAIGN_MESSAGE__</p>
-        <div class="bmc enter d2">
-            <script type="text/javascript" src="https://cdnjs.buymeacoffee.com/1.0.0/button.prod.min.js" data-name="bmc-button" data-slug="Kathari_Hima_Kishore" data-color="#FFDD00" data-emoji="☕" data-font="Cookie" data-text="Buy me a coffee" data-outline-color="#000000" data-font-color="#000000" data-coffee-color="#ffffff"></script>
-            <noscript><a href="https://www.buymeacoffee.com/Kathari_Hima_Kishore" target="_blank" rel="noopener"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" /></a></noscript>
-        </div>
-    </main>
-    <div class="creator-bar"><a class="creator enter d2" href="https://www.kathari-hima-kishore.tech/" target="_blank" rel="noopener"><span>by</span> Kathari Hima Kishore</a></div>
-    <script defer src="/_vercel/insights/script.js"></script>
-<script>
+  * { box-sizing:border-box; } html,body { margin:0; min-height:100%; }
+  body { background:#f3ead9; color:#3b2314; font-family:'DM Sans',-apple-system,sans-serif;
+    display:grid; place-items:center; min-height:100vh; padding:44px 20px; position:relative; overflow:hidden; }
+  .beans { position:fixed; inset:0; pointer-events:none; overflow:hidden; }
+  .beans i { position:absolute; bottom:-30px; width:14px; height:14px; border-radius:50% 50% 50% 0; transform:rotate(45deg);
+    background:#c98950; opacity:.22; animation:rise linear infinite; }
+  .beans i:nth-child(1){ left:8%; animation-duration:16s; }
+  .beans i:nth-child(2){ left:28%; animation-duration:20s; animation-delay:3s; width:10px; height:10px; }
+  .beans i:nth-child(3){ left:55%; animation-duration:18s; animation-delay:6s; }
+  .beans i:nth-child(4){ left:78%; animation-duration:22s; animation-delay:2s; width:11px; height:11px; }
+  .beans i:nth-child(5){ left:92%; animation-duration:15s; animation-delay:5s; }
+  @keyframes rise { to { transform: rotate(45deg) translateY(-110vh); opacity:0; } }
+  .book { width:min(620px,100%); display:grid; grid-template-columns:64px 1fr; border:3px solid #3b2314; background:#fffdf7;
+    border-radius:14px; box-shadow:12px 12px 0 #3b2314; overflow:hidden; position:relative; z-index:1; }
+  .spine { writing-mode:vertical-rl; transform:rotate(180deg); background:#3b2314; color:#ffe9d2;
+    display:flex; align-items:center; justify-content:center; font-family:'Space Grotesk','DM Sans',sans-serif;
+    font-weight:700; letter-spacing:5px; font-size:14px; padding:14px 0; }
+  .page { padding:38px 32px 30px; text-align:center; }
+  .cup-wrap { position:relative; display:inline-block; margin-bottom:22px; }
+  .cup { display:grid; place-items:center; width:104px; height:104px; background:#ffdd00; border:3px solid #3b2314; border-radius:50%;
+    box-shadow:6px 6px 0 #3b2314; animation:float 4s ease-in-out infinite; }
+  .cup img { width:58px; height:58px; }
+  @keyframes float { 0%,100% { transform:translateY(0); } 50% { transform:translateY(-5px); } }
+  .steam { position:absolute; top:-26px; width:12px; height:40px; border-right:3px solid rgba(180,113,59,.5);
+    border-radius:50%; animation:steam 2.6s ease-in-out infinite; }
+  .steam.s1{ left:30px; } .steam.s2{ left:48px; animation-delay:.9s; } .steam.s3{ left:66px; animation-delay:1.7s; }
+  @keyframes steam { 0%,100%{ transform:translateY(0) rotate(-4deg); opacity:.3; } 50%{ transform:translateY(-9px) rotate(5deg); opacity:.9; } }
+  .tag { display:inline-block; padding:4px 12px; background:#4169e1; color:#fff; border:2px solid #3b2314; border-radius:999px;
+    font-family:'Space Grotesk','DM Sans',sans-serif; font-size:11px; font-weight:700; letter-spacing:2.5px; margin-bottom:16px; }
+  h1 { font-family:'Space Grotesk','DM Sans',sans-serif; font-size:clamp(30px,5.5vw,44px); line-height:1.04; margin:0 0 16px; position:relative; display:inline-block; }
+  h1::after { content:''; position:absolute; left:0; right:0; bottom:-6px; height:3px; background:#b4713b;
+    transform:scaleX(0); transform-origin:left; animation:draw .8s cubic-bezier(.23,1,.32,1) .4s forwards; }
+  @keyframes draw { to { transform:scaleX(1); } }
+  .one { margin:6px 0 24px; font-size:17px; color:#7a5a3d; font-weight:600; min-height:1.5em; }
+  #lens { display:inline-block; will-change:filter,transform,opacity; }
+  #lens.run { animation:lensin .95s cubic-bezier(.23,1,.32,1) both; }
+  @keyframes lensin { 0%{ filter:blur(18px); transform:scale(1.12); opacity:0; letter-spacing:.08em; }
+    55%{ filter:blur(4px); opacity:1; } 100%{ filter:blur(0); transform:scale(1); opacity:1; letter-spacing:0; } }
+  .campaign { margin:0 auto 14px; max-width:38ch; color:#b4713b; font-weight:700; font-size:15px; }
+  .campaign:empty { display:none; }
+  .bmc img { display:block; margin:0 auto; height:60px !important; width:217px !important; max-width:100%;
+    filter:drop-shadow(4px 4px 0 rgba(59,35,20,.9)); transition:transform .15s ease; }
+  .bmc:hover img { transform:translateY(-2px); }
+  .mute-row { display:flex; align-items:center; gap:10px; justify-content:flex-start; margin:22px 0 0; font-size:13.5px; color:#5a4028; }
+  .mute-row input { width:20px; height:20px; accent-color:#4169e1; cursor:pointer; flex:none; }
+  .mute-row label { cursor:pointer; line-height:1.4; }
+  .mute-note { margin:8px 0 0; font-size:12px; color:#8a5a24; min-height:16px; text-align:left; }
+  .footer { margin-top:26px; padding-top:14px; border-top:1px dashed #c9b58d; font-size:13px; color:#7a5a3d; }
+  .footer a { color:#3b2314; font-weight:700; text-decoration:none; border-bottom:2px solid #b4713b; }
+  .footer a:hover { color:#b4713b; }
+  @media (max-width:520px){ .book { grid-template-columns:1fr; } .spine { writing-mode:horizontal-tb; transform:none; padding:10px; letter-spacing:6px; } }
+  @media (prefers-reduced-motion: reduce){ .beans i, .steam, .cup, #lens { animation:none !important; } h1::after { transform:scaleX(1); } }
+</style></head><body>
+  <div class="beans" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <main class="book">
+    <aside class="spine">TAB WRAPPER SUPPORT</aside>
+    <section class="page">
+      <div class="cup-wrap">
+        <span class="steam s1"></span><span class="steam s2"></span><span class="steam s3"></span>
+        <div class="cup"><img src="data:image/png;base64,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" alt="" /></div>
+      </div>
+      <span class="tag">TAB WRAPPER</span>
+      <h1>Tidy tabs run on coffee.</h1>
+      <p class="one"><span id="lens" class="run">A tip keeps Tab Wrapper free.</span></p>
+      <p class="campaign" id="campaignMessage">__CAMPAIGN_MESSAGE__</p>
+      <div class="bmc">
+        <script type="text/javascript" src="https://cdnjs.buymeacoffee.com/1.0.0/button.prod.min.js" data-name="bmc-button" data-slug="Kathari_Hima_Kishore" data-color="#FFDD00" data-emoji="☕" data-font="Cookie" data-text="Buy me a coffee" data-outline-color="#000000" data-font-color="#000000" data-coffee-color="#ffffff"></script>
+        <noscript><a href="https://www.buymeacoffee.com/Kathari_Hima_Kishore" target="_blank" rel="noopener"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" /></a></noscript>
+      </div>
+      <div class="mute-row" id="muteRow">
+        <input type="checkbox" id="muteCheck" />
+        <label for="muteCheck">Mute for 30 days — don't show this page again</label>
+      </div>
+      <p class="mute-note" id="muteNote"></p>
+      <div class="footer">A page from <a href="https://www.kathari-hima-kishore.tech/" target="_blank" rel="noopener">Kathari Hima Kishore</a></div>
+    </section>
+  </main>
+  <script defer src="/_vercel/insights/script.js"></script>
+  <script>
     (function () {
-        var lines = ["A tip keeps it free.", "Your support fuels more builds.", "Small tips, more projects.", "Tips keep the updates coming.", "Support helps me build more."];
-        var el = document.getElementById('lens');
-        if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      var lines = ["A tip keeps Tab Wrapper free.", "Your support fuels more builds.", "Small tips, more projects.", "Tips keep the updates coming.", "Support helps me build more."];
+      var el = document.getElementById('lens');
+      if (el && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         var i = 0;
         setInterval(function () {
-            i = (i + 1) % lines.length;
-            el.textContent = lines[i];
-            el.classList.remove('run');
-            void el.offsetWidth;
-            el.classList.add('run');
+          i = (i + 1) % lines.length;
+          el.textContent = lines[i];
+          el.classList.remove('run'); void el.offsetWidth; el.classList.add('run');
         }, 3400);
+      }
     })();
-</script>
-</body>
-</html>"""
+    (function () {
+      var UID = __UID__;
+      var STATE = __MUTE_STATE__;
+      var row = document.getElementById('muteRow');
+      var check = document.getElementById('muteCheck');
+      var note = document.getElementById('muteNote');
+      if (STATE && STATE.muted) {
+        row.style.display = 'none';
+        note.textContent = 'This page is muted until ' + new Date(STATE.until * 1000).toLocaleDateString() + '.';
+        return;
+      }
+      check.addEventListener('change', function () {
+        if (!check.checked) return;
+        fetch('/api/mute', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid: UID }) })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (j.muted) { row.style.display = 'none'; note.textContent = 'Muted until ' + new Date(j.until * 1000).toLocaleDateString() + '.'; }
+            else note.textContent = 'Could not mute — try again.';
+          })
+          .catch(function () { note.textContent = 'Could not mute — try again.'; });
+      });
+    })();
+  </script>
+</body></html>"""
+
+
+
+_bm = re.search(r'data:image/png;base64,([A-Za-z0-9+/=]+)"', TIP_HTML)
+BMC_LOGO_B64 = _bm.group(1) if _bm else ""
 
 
 @app.route('/tip', methods=['GET'])
 def tip_page():
     campaign = _current_campaign()
     message = campaign["message"] if campaign["active"] else ""
-    page = TIP_HTML.replace("__CAMPAIGN_MESSAGE__", html_lib.escape(message))
+    uid = request.args.get("uid", "")
+    mute = None
+    if _valid_install_id(uid):
+        mute = _mute_lookup(uid)
+    state = {"muted": False}
+    if mute:
+        state = {"muted": True, "until": int(mute["until"])}
+    page = TIP_HTML
+    page = page.replace("__CAMPAIGN_MESSAGE__", html_lib.escape(message))
+    page = page.replace("__UID__", json.dumps(uid))
+    page = page.replace("__MUTE_STATE__", json.dumps(state))
     resp = make_response(page, 200)
     resp.headers["Content-Type"] = "text/html; charset=utf-8"
     resp.headers["Cache-Control"] = "no-store"
@@ -547,7 +589,31 @@ _mem_kv = {}
 _mem_hashes = {}
 
 
+_mem_flat = {}
+
+
 def _kv_cmd(*parts):
+    if not _kv_configured():
+        op = parts[0]
+        key = parts[1]
+        if op == "get":
+            return _mem_flat.get(key)
+        if op == "set":
+            value = parts[2]
+            flags = parts[3:]
+            if "NX" in flags and key in _mem_flat:
+                return None
+            _mem_flat[key] = value
+            return "OK"
+        if op == "hincrby":
+            field = parts[2]
+            amount = int(parts[3]) if len(parts) > 3 else 1
+            h = _mem_hashes.setdefault(key, {})
+            h[field] = int(h.get(field, 0)) + amount
+            return h[field]
+        if op == "hgetall":
+            return dict(_mem_hashes.get(key, {}))
+        return None
     base = os.environ["KV_REST_API_URL"].rstrip("/")
     path = "/".join(quote(str(p), safe="") for p in parts)
     res = http_session.get(
@@ -1124,6 +1190,73 @@ def docs_page():
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp
+
+
+MUTE_SECONDS = 30 * 24 * 3600
+
+
+def _ip_hash():
+    import hashlib
+    return hashlib.sha256(_client_ip().encode()).hexdigest()[:16]
+
+
+def _mute_lookup(uid):
+    """Return the mute record for a uid, or None. Recovery by ip+browser
+    signature only when uid is absent/invalid (shouldn't normally happen)."""
+    if _valid_install_id(uid):
+        raw = None
+        try:
+            raw = _kv_cmd("get", f"mute:{uid}")
+        except Exception:
+            raw = None
+        if raw:
+            rec = json.loads(raw)
+            if int(rec.get("until", 0)) > int(time.time()):
+                return rec
+    ip = _ip_hash()
+    browser = _browser_family()
+    try:
+        sig_uid = _kv_cmd("get", f"mute:sig:{ip}:{browser}")
+    except Exception:
+        sig_uid = None
+    if sig_uid and _valid_install_id(sig_uid):
+        return _mute_lookup(sig_uid)
+    return None
+
+
+def _mute_apply(uid, browser, version):
+    until = int(time.time()) + MUTE_SECONDS
+    ip = _ip_hash()
+    rec = {"until": until, "ip": ip, "browser": browser, "version": version, "created": int(time.time())}
+    payload = json.dumps(rec)
+    _kv_cmd("set", f"mute:{uid}", payload, "EX", MUTE_SECONDS)
+    _kv_cmd("set", f"mute:sig:{ip}:{browser}", uid, "EX", MUTE_SECONDS)
+    return rec
+
+
+@app.route('/api/mute', methods=['POST'])
+def api_mute():
+    data = request.get_json(silent=True) or {}
+    uid = str(data.get("uid", "") or "")
+    if not _valid_install_id(uid):
+        return jsonify({"error": "invalid uid"}), 400
+    try:
+        rec = _mute_apply(uid, _browser_family(), _ext_version())
+    except Exception:
+        print(f"Backend: mute write failed: {traceback.format_exc()}")
+        return jsonify({"error": "mute unavailable"}), 503
+    return jsonify({"muted": True, "until": int(rec["until"])}), 200
+
+
+@app.route('/api/mute-status', methods=['GET'])
+def api_mute_status():
+    uid = str(request.args.get("uid", "") or "")
+    if not _valid_install_id(uid):
+        return jsonify({"muted": False}), 200
+    rec = _mute_lookup(uid)
+    if rec:
+        return jsonify({"muted": True, "until": int(rec["until"])}), 200
+    return jsonify({"muted": False}), 200
 
 
 try:
