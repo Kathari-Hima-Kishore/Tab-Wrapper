@@ -276,13 +276,13 @@ def tip_campaign_status():
 
 TIP_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Tidy tabs run on coffee — Tab Wrapper</title>
+<title>Keep the tabs tidy — Tab Wrapper</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet" />
 <style>
   * { box-sizing:border-box; } html,body { margin:0; min-height:100%; }
   body { background:#f3ead9; color:#3b2314; font-family:'DM Sans',-apple-system,sans-serif;
-    display:grid; place-items:center; min-height:100vh; padding:44px 20px; position:relative; overflow:hidden; }
+    display:grid; place-items:center; min-height:100vh; padding:44px 20px 96px; position:relative; overflow:hidden; }
   .beans { position:fixed; inset:0; pointer-events:none; overflow:hidden; }
   .beans i { position:absolute; bottom:-30px; width:14px; height:14px; border-radius:50% 50% 50% 0; transform:rotate(45deg);
     background:#c98950; opacity:.22; animation:rise linear infinite; }
@@ -307,9 +307,7 @@ TIP_HTML = """<!doctype html>
     border-radius:50%; animation:steam 2.6s ease-in-out infinite; }
   .steam.s1{ left:30px; } .steam.s2{ left:48px; animation-delay:.9s; } .steam.s3{ left:66px; animation-delay:1.7s; }
   @keyframes steam { 0%,100%{ transform:translateY(0) rotate(-4deg); opacity:.3; } 50%{ transform:translateY(-9px) rotate(5deg); opacity:.9; } }
-  .tag { display:inline-block; padding:4px 12px; background:#4169e1; color:#fff; border:2px solid #3b2314; border-radius:999px;
-    font-family:'Space Grotesk','DM Sans',sans-serif; font-size:11px; font-weight:700; letter-spacing:2.5px; margin-bottom:16px; }
-  h1 { font-family:'Space Grotesk','DM Sans',sans-serif; font-size:clamp(30px,5.5vw,44px); line-height:1.04; margin:0 0 16px; position:relative; display:inline-block; }
+  h1 { font-family:'Space Grotesk','DM Sans',sans-serif; font-size:clamp(32px,6vw,48px); line-height:1.04; margin:0 0 16px; position:relative; display:inline-block; }
   h1::after { content:''; position:absolute; left:0; right:0; bottom:-6px; height:3px; background:#b4713b;
     transform:scaleX(0); transform-origin:left; animation:draw .8s cubic-bezier(.23,1,.32,1) .4s forwards; }
   @keyframes draw { to { transform:scaleX(1); } }
@@ -323,14 +321,21 @@ TIP_HTML = """<!doctype html>
   .bmc img { display:block; margin:0 auto; height:60px !important; width:217px !important; max-width:100%;
     filter:drop-shadow(4px 4px 0 rgba(59,35,20,.9)); transition:transform .15s ease; }
   .bmc:hover img { transform:translateY(-2px); }
-  .mute-row { display:flex; align-items:center; gap:10px; justify-content:flex-start; margin:22px 0 0; font-size:13.5px; color:#5a4028; }
-  .mute-row input { width:20px; height:20px; accent-color:#4169e1; cursor:pointer; flex:none; }
-  .mute-row label { cursor:pointer; line-height:1.4; }
-  .mute-note { margin:8px 0 0; font-size:12px; color:#8a5a24; min-height:16px; text-align:left; }
-  .footer { margin-top:26px; padding-top:14px; border-top:1px dashed #c9b58d; font-size:13px; color:#7a5a3d; }
-  .footer a { color:#3b2314; font-weight:700; text-decoration:none; border-bottom:2px solid #b4713b; }
-  .footer a:hover { color:#b4713b; }
+  .mute-fix { position:fixed; left:18px; bottom:18px; z-index:5; max-width:300px;
+    display:flex; align-items:center; gap:10px; padding:9px 14px; background:rgba(255,255,255,.8);
+    border:2.5px solid #3b2314; border-radius:999px; box-shadow:4px 4px 0 #3b2314; font-size:12.5px; color:#5a4028; backdrop-filter:blur(6px); }
+  .mute-fix input { width:18px; height:18px; accent-color:#4169e1; cursor:pointer; flex:none; }
+  .mute-fix label { cursor:pointer; line-height:1.35; }
+  .mute-fix .note { display:block; font-size:11px; color:#8a5a24; margin-top:2px; }
+  .creator-fix { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); z-index:5;
+    display:inline-flex; align-items:center; gap:6px; padding:9px 18px; background:rgba(255,255,255,.85);
+    border:2.5px solid #3b2314; border-radius:999px; box-shadow:4px 4px 0 #3b2314; font-size:13px; font-weight:700; color:#3b2314;
+    text-decoration:none; backdrop-filter:blur(6px); transition:transform .15s ease; }
+  .creator-fix:hover { transform:translateX(-50%) translateY(-2px); }
+  .creator-fix span { color:#7a5a3d; font-weight:400; }
+  .creator-fix:focus-visible { outline:3px solid #b4713b; outline-offset:3px; }
   @media (max-width:520px){ .book { grid-template-columns:1fr; } .spine { writing-mode:horizontal-tb; transform:none; padding:10px; letter-spacing:6px; } }
+  @media (max-width:560px){ .mute-fix { left:50%; transform:translateX(-50%); bottom:74px; max-width:calc(100% - 40px); } .creator-fix { bottom:20px; } }
   @media (prefers-reduced-motion: reduce){ .beans i, .steam, .cup, #lens { animation:none !important; } h1::after { transform:scaleX(1); } }
 </style></head><body>
   <div class="beans" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
@@ -341,22 +346,21 @@ TIP_HTML = """<!doctype html>
         <span class="steam s1"></span><span class="steam s2"></span><span class="steam s3"></span>
         <div class="cup"><img src="data:image/png;base64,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" alt="" /></div>
       </div>
-      <span class="tag">TAB WRAPPER</span>
-      <h1>Tidy tabs run on coffee.</h1>
+      <h1>Keep the tabs tidy.</h1>
       <p class="one"><span id="lens" class="run">A tip keeps Tab Wrapper free.</span></p>
       <p class="campaign" id="campaignMessage">__CAMPAIGN_MESSAGE__</p>
       <div class="bmc">
         <script type="text/javascript" src="https://cdnjs.buymeacoffee.com/1.0.0/button.prod.min.js" data-name="bmc-button" data-slug="Kathari_Hima_Kishore" data-color="#FFDD00" data-emoji="☕" data-font="Cookie" data-text="Buy me a coffee" data-outline-color="#000000" data-font-color="#000000" data-coffee-color="#ffffff"></script>
         <noscript><a href="https://www.buymeacoffee.com/Kathari_Hima_Kishore" target="_blank" rel="noopener"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" /></a></noscript>
       </div>
-      <div class="mute-row" id="muteRow">
-        <input type="checkbox" id="muteCheck" />
-        <label for="muteCheck">Mute for 30 days — don't show this page again</label>
-      </div>
-      <p class="mute-note" id="muteNote"></p>
-      <div class="footer">A page from <a href="https://www.kathari-hima-kishore.tech/" target="_blank" rel="noopener">Kathari Hima Kishore</a></div>
     </section>
   </main>
+
+  <div class="mute-fix" id="muteFix">
+    <input type="checkbox" id="muteCheck" />
+    <label for="muteCheck">Mute for 30 days<span class="note" id="muteNote"></span></label>
+  </div>
+  <a class="creator-fix" href="https://www.kathari-hima-kishore.tech/" target="_blank" rel="noopener"><span>by</span> Kathari Hima Kishore</a>
   <script defer src="/_vercel/insights/script.js"></script>
   <script>
     (function () {
@@ -374,12 +378,12 @@ TIP_HTML = """<!doctype html>
     (function () {
       var UID = __UID__;
       var STATE = __MUTE_STATE__;
-      var row = document.getElementById('muteRow');
+      var fix = document.getElementById('muteFix');
       var check = document.getElementById('muteCheck');
       var note = document.getElementById('muteNote');
       if (STATE && STATE.muted) {
-        row.style.display = 'none';
-        note.textContent = 'This page is muted until ' + new Date(STATE.until * 1000).toLocaleDateString() + '.';
+        fix.style.display = 'none';
+        note.textContent = 'Muted until ' + new Date(STATE.until * 1000).toLocaleDateString() + '.';
         return;
       }
       check.addEventListener('change', function () {
@@ -387,7 +391,7 @@ TIP_HTML = """<!doctype html>
         fetch('/api/mute', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid: UID }) })
           .then(function (r) { return r.json(); })
           .then(function (j) {
-            if (j.muted) { row.style.display = 'none'; note.textContent = 'Muted until ' + new Date(j.until * 1000).toLocaleDateString() + '.'; }
+            if (j.muted) { fix.style.display = 'none'; note.textContent = 'Muted until ' + new Date(j.until * 1000).toLocaleDateString() + '.'; }
             else note.textContent = 'Could not mute — try again.';
           })
           .catch(function () { note.textContent = 'Could not mute — try again.'; });
@@ -395,6 +399,7 @@ TIP_HTML = """<!doctype html>
     })();
   </script>
 </body></html>"""
+
 
 
 
