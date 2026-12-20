@@ -1213,6 +1213,9 @@ def _mute_lookup(uid):
             rec = json.loads(raw)
             if int(rec.get("until", 0)) > int(time.time()):
                 return rec
+        # A valid uid with no mute record is NOT muted. Only rescue
+        # uid-less requests via the ip+browser signature (legacy clients).
+        return None
     ip = _ip_hash()
     browser = _browser_family()
     try:
