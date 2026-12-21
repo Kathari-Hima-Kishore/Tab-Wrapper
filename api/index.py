@@ -427,7 +427,6 @@ def tip_page():
         state = {"muted": True, "until": int(mute["until"]), "hasUid": True}
     page = TIP_HTML
     page = page.replace("__CAMPAIGN_MESSAGE__", html_lib.escape(message))
-    page = page.replace("__UID__", json.dumps(uid or ""))
     page = page.replace("__TOKEN__", json.dumps(token or ""))
     page = page.replace("__MUTE_STATE__", json.dumps(state))
     resp = make_response(page, 200)
