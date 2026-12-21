@@ -294,11 +294,13 @@ async function fetchTipCampaign() {
     return response.json();
 }
 
-async function openTipPage(campaignId) {
+async function openTipPage(campaign) {
     sendAnalyticsEvent('tip_opened');
-    const installId = await getInstallId();
-    await saveTipState({ twShownCampaignId: campaignId, twPendingCampaignId: null });
-    await api.tabs.create({ url: `${TIP_PAGE_URL}?uid=${encodeURIComponent(installId)}` });
+    // Use the backend-signed tipUrl (contains a short-lived token bound to
+    // this install). A uid placed in the URL by a user is never trusted.
+    const url = (campaign && campaign.tipUrl) ? campaign.tipUrl : TIP_PAGE_URL;
+    await saveTipState({ twShownCampaignId: campaign.campaignId, twPendingCampaignId: null });
+    await api.tabs.create({ url });
 }
 
 async function pollTipCampaign() {
@@ -348,7 +350,7 @@ async function pollTipCampaign() {
     }
 
     await saveTipState({ twLastPollAt: now });
-    await openTipPage(campaign.campaignId);
+    await openTipPage(campaign);
 }
 
 async function openPendingTipCampaign() {
@@ -363,7 +365,7 @@ async function openPendingTipCampaign() {
     }
     await saveTipState({ twLastPollAt: Date.now() });
     if (campaign.active && !campaign.muted && campaign.campaignId === state.pendingCampaignId) {
-        await openTipPage(campaign.campaignId);
+        await openTipPage(campaign);
     } else {
         await saveTipState({ twPendingCampaignId: null, twShownCampaignId: state.pendingCampaignId });
     }

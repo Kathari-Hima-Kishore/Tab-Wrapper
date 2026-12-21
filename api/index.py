@@ -7,6 +7,9 @@ import re
 import time
 import traceback
 import secrets
+import hmac
+import hashlib
+import base64
 import html as html_lib
 from urllib.parse import quote
 
@@ -262,13 +265,15 @@ def tip_campaign_status():
         except Exception:
             pass
     campaign = _current_campaign()
-    campaign["tipUrl"] = "/tip"
     campaign["muted"] = False
+    tip_token = None
     if _valid_install_id(_iid):
         rec = _mute_lookup(_iid)
         if rec:
             campaign["muted"] = True
             campaign["mutedUntil"] = int(rec["until"])
+        tip_token = _mint_tip_token(_iid)
+    campaign["tipUrl"] = ("/tip?t=" + tip_token) if tip_token else "/tip"
     resp = jsonify(campaign)
     resp.headers["Cache-Control"] = "no-store"
     return resp, 200
@@ -376,19 +381,19 @@ TIP_HTML = """<!doctype html>
       }
     })();
     (function () {
-      var UID = __UID__;
+      var TOKEN = __TOKEN__;
       var STATE = __MUTE_STATE__;
       var fix = document.getElementById('muteFix');
       var check = document.getElementById('muteCheck');
       var note = document.getElementById('muteNote');
-      if (STATE && STATE.muted) {
+      if (!STATE || !STATE.hasUid || STATE.muted) {
         fix.style.display = 'none';
-        note.textContent = 'Muted until ' + new Date(STATE.until * 1000).toLocaleDateString() + '.';
+        if (STATE && STATE.muted) note.textContent = 'Muted until ' + new Date(STATE.until * 1000).toLocaleDateString() + '.';
         return;
       }
       check.addEventListener('change', function () {
         if (!check.checked) return;
-        fetch('/api/mute', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid: UID }) })
+        fetch('/api/mute', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: TOKEN }) })
           .then(function (r) { return r.json(); })
           .then(function (j) {
             if (j.muted) { fix.style.display = 'none'; note.textContent = 'Muted until ' + new Date(j.until * 1000).toLocaleDateString() + '.'; }
@@ -411,16 +416,19 @@ BMC_LOGO_B64 = _bm.group(1) if _bm else ""
 def tip_page():
     campaign = _current_campaign()
     message = campaign["message"] if campaign["active"] else ""
-    uid = request.args.get("uid", "")
+    token = request.args.get("t", "")
+    uid = _verify_tip_token(token) if token else None
+    # The raw ?uid= param is deliberately ignored: it can be forged.
     mute = None
-    if _valid_install_id(uid):
+    if uid:
         mute = _mute_lookup(uid)
-    state = {"muted": False}
+    state = {"muted": False, "hasUid": bool(uid)}
     if mute:
-        state = {"muted": True, "until": int(mute["until"])}
+        state = {"muted": True, "until": int(mute["until"]), "hasUid": True}
     page = TIP_HTML
     page = page.replace("__CAMPAIGN_MESSAGE__", html_lib.escape(message))
-    page = page.replace("__UID__", json.dumps(uid))
+    page = page.replace("__UID__", json.dumps(uid or ""))
+    page = page.replace("__TOKEN__", json.dumps(token or ""))
     page = page.replace("__MUTE_STATE__", json.dumps(state))
     resp = make_response(page, 200)
     resp.headers["Content-Type"] = "text/html; charset=utf-8"
@@ -1198,6 +1206,34 @@ def docs_page():
 
 
 MUTE_SECONDS = 30 * 24 * 3600
+TIP_TOKEN_TTL = 3600
+
+
+def _mint_tip_token(uid):
+    """Signed, short-lived token binding a uid. Never trust a uid from the
+    URL query; the extension gets this token from the poll response."""
+    if not app.secret_key or not _valid_install_id(uid):
+        return None
+    payload = base64.urlsafe_b64encode(
+        json.dumps({"u": uid, "e": int(time.time()) + TIP_TOKEN_TTL}).encode()
+    ).decode().rstrip("=")
+    sig = hmac.new(app.secret_key.encode(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{payload}.{sig}"
+
+
+def _verify_tip_token(token):
+    try:
+        payload, sig = token.split(".", 1)
+        expect = hmac.new(app.secret_key.encode(), payload.encode(), hashlib.sha256).hexdigest()[:32]
+        if not secrets.compare_digest(sig, expect):
+            return None
+        data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        if int(data.get("e", 0)) < int(time.time()):
+            return None
+        uid = data.get("u", "")
+        return uid if _valid_install_id(uid) else None
+    except Exception:
+        return None
 
 
 def _ip_hash():
@@ -1245,9 +1281,10 @@ def _mute_apply(uid, browser, version):
 @app.route('/api/mute', methods=['POST'])
 def api_mute():
     data = request.get_json(silent=True) or {}
-    uid = str(data.get("uid", "") or "")
-    if not _valid_install_id(uid):
-        return jsonify({"error": "invalid uid"}), 400
+    token = str(data.get("t", "") or "")
+    uid = _verify_tip_token(token) if token else None
+    if not uid:
+        return jsonify({"error": "invalid or missing token"}), 400
     try:
         rec = _mute_apply(uid, _browser_family(), _ext_version())
     except Exception:
@@ -1258,13 +1295,14 @@ def api_mute():
 
 @app.route('/api/mute-status', methods=['GET'])
 def api_mute_status():
-    uid = str(request.args.get("uid", "") or "")
-    if not _valid_install_id(uid):
-        return jsonify({"muted": False}), 200
+    token = str(request.args.get("t", "") or "")
+    uid = _verify_tip_token(token) if token else None
+    if not uid:
+        return jsonify({"muted": False, "hasUid": False}), 200
     rec = _mute_lookup(uid)
     if rec:
-        return jsonify({"muted": True, "until": int(rec["until"])}), 200
-    return jsonify({"muted": False}), 200
+        return jsonify({"muted": True, "until": int(rec["until"]), "hasUid": True}), 200
+    return jsonify({"muted": False, "hasUid": True}), 200
 
 
 try:
